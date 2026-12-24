@@ -1,0 +1,23 @@
+# Local only. Install the optional environments with macOS/Tools/setup.py agents.
+[mcp_servers.cartello-results]
+command = "target/lab/analysis/bin/python"
+args = ["-B", "macOS/Tools/agents.py", "results"]
+enabled_tools = ["list_runs", "compare_runs", "first_divergence", "summarize_hitches"]
+
+[mcp_servers.cartello-instruments]
+command = "target/lab/instruments/.venv/bin/python"
+args = ["-B", "macOS/Tools/agents.py", "instruments"]
+enabled_tools = ["analyze_time", "analyze_allocations"]
+tool_timeout_sec = 90
+
+[mcp_servers.cartello-serena]
+command = "python3"
+args = ["-B", "macOS/Tools/agents.py", "serena"]
+startup_timeout_sec = 60
+enabled_tools = ["get_symbols_overview", "find_symbol", "find_referencing_symbols"]
+
+# Opt in to hosted history separately. No credentials or submission tools here.
+[mcp_servers.cartello-bencher]
+url = "https://mcp.bencher.dev/mcp"
+enabled = false
+enabled_tools = ["list_projects", "list_benchmarks", "list_testbeds", "query_perf"]

@@ -77,7 +77,8 @@ pub fn read_mem(
 pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u32) {
     let mut masked_address = address as usize & PIF_MASK;
     if masked_address < PIF_RAM_OFFSET {
-        panic!("write to pif rom")
+        // The boot ROM is read-only. A store must not touch PIF RAM or trigger SI.
+        return;
     }
     masked_address -= PIF_RAM_OFFSET;
     let mut data = u32::from_be_bytes(
@@ -364,5 +365,19 @@ fn n64_cic_nus_6105(chl: [u8; 30], rsp: &mut [u8; 30], len: usize) {
         } else {
             lut = &lut0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stores_to_boot_rom_do_not_modify_pif_memory() {
+        let mut device = crate::device::Device::new(false);
+        let before = (device.pif.rom, device.pif.ram);
+        for address in [0x1fc0_0000, 0x1fc0_07bc, 0x1fc0_0800] {
+            super::write_mem(&mut device, address, 0xbadc_0ffe, u32::MAX);
+        }
+        assert_eq!(device.pif.rom, before.0);
+        assert_eq!(device.pif.ram, before.1);
     }
 }

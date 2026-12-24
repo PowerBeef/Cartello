@@ -12,3 +12,8 @@ target/
 /roms/
 /rom/
 .DS_Store
+
+# Project-local symbol navigation caches
+/.serena/*
+!/.serena/project.yml
+/.cache/clangd/

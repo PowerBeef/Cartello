@@ -78,14 +78,15 @@ fn main() {
     let rdp = std::path::Path::new("parallel-rdp/parallel-rdp-standalone/parallel-rdp");
     println!("cargo:rerun-if-env-changed=CARTELLO_PROFILE_BUILD");
     let out_path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let profile = std::env::var("CARTELLO_PROFILE_BUILD").as_deref() == Ok("1");
     let staged = &out_path;
     let allocator = rdp.parent().unwrap().join("vulkan/memory_allocator.cpp");
     {
         if std::env::var_os("CARGO_FEATURE_INTERNAL_MOLTENVK").is_some() {
             rdp_build.define("CARTELLO_INTERNAL_MOLTENVK", None);
         }
-        if std::env::var("CARTELLO_PROFILE_BUILD").as_deref() == Ok("1") {
-            rdp_build.define("CARTELLO_PROFILE", None);
+        if profile {
+            rdp_build.define("CARTELLO_PROFILE", None).debug(true);
         }
         // Keep Granite pinned. Fail the build on an ambiguous hook after a renderer update.
         let mut source = std::fs::read_to_string(&allocator).unwrap();
@@ -125,8 +126,19 @@ fn main() {
             .expect("Native shader preparation needs python3");
         assert!(status.success(), "Failed to prepare native shaders");
     }
+    println!("cargo:rerun-if-env-changed=CARTELLO_TRIAL_UNORM");
+    println!("cargo:rerun-if-changed=macOS/Tools/index_cpp.py");
+    let trial = profile && std::env::var("CARTELLO_TRIAL_UNORM").as_deref() == Ok("1");
     for unit in ["rdp_device.cpp", "rdp_renderer.cpp", "video_interface.cpp"] {
-        std::fs::copy(rdp.join(unit), staged.join(unit)).unwrap();
+        let mut source = std::fs::read_to_string(rdp.join(unit)).unwrap();
+        if trial && unit == "video_interface.cpp" {
+            // Cartello samples the UNORM view. Measure the cost of producing
+            // unused mutable views without touching the pinned renderer.
+            let mutable = "rt_info.misc = Vulkan::IMAGE_MISC_MUTABLE_SRGB_BIT;";
+            assert_eq!(source.matches(mutable).count(), 3, "Review VI view usage");
+            source = source.replace(mutable, "rt_info.misc = 0;");
+        }
+        std::fs::write(staged.join(unit), source).unwrap();
         rdp_build.file(staged.join(unit));
     }
     let opt_flag = "-march=armv8.4-a";
@@ -150,6 +162,18 @@ fn main() {
     rdp_build.flag("-flto=thin");
     simd_build.flag("-flto=thin");
 
+    if profile {
+        let compiler = rdp_build.get_compiler();
+        let status = std::process::Command::new("python3")
+            .arg("macOS/Tools/index_cpp.py")
+            .arg(compiler.path())
+            .args(compiler.args())
+            .arg("--sources")
+            .args(rdp_build.get_files())
+            .status()
+            .expect("Failed to write the profile compilation database");
+        assert!(status.success());
+    }
     volk_build.compile("volk");
     rdp_build.compile("parallel-rdp");
 

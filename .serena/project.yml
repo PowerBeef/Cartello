@@ -1,0 +1,39 @@
+project_name: Cartello
+language_servers:
+- rust
+- cpp
+ls_specific_settings: {}
+read_only: true
+ignore_all_files_in_gitignore: true
+ignored_paths:
+- "target/**"
+- "rom/**"
+- "roms/**"
+- ".git/**"
+- "**/*.state*"
+- "**/*.z64"
+- "**/*.v64"
+- "**/*.n64"
+fixed_tools:
+- get_symbols_overview
+- find_symbol
+- find_referencing_symbols
+default_modes:
+added_modes:
+included_apis: []
+excluded_apis: []
+excluded_tools: []
+included_optional_tools: []
+symbol_info_budget:
+language_backend:
+agent_interface:
+line_ending:
+read_only_memory_patterns: []
+ignored_memory_patterns: []
+ls_workspace_folders:
+- .
+ls_additional_workspace_folders: []
+initial_prompt: ''
+encoding: utf-8
+activation_command:
+activation_command_timeout: 180.0

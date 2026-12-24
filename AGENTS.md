@@ -20,3 +20,7 @@ Cartello is an independent Nintendo 64 emulator. The canonical repository is [Po
 ## Verification
 
 Choose checks that exercise the affected area. For save changes, use [the cross-version fixture](macOS/Tests/save_compatibility.py) with a prior app kept outside the build output. Distinguish compilation, bundle verification, synthetic rendering, gameplay and measured performance in reports. For documentation work, check links and command examples against the checkout. Before committing, review the staged paths and run `git diff --cached --check`.
+
+## Accuracy and performance work
+
+Use the [development guide](macOS/Development.md) and the repository skills `$cartello-accuracy`, `$cartello-profile`, `$cartello-compare` and `$cartello-compatibility`. Run `python3 -B -m unittest discover -s macOS/Tests` after changing the tools. Treat a matching guest baseline as a regression check and disclose outstanding failures. Keep traces, validation, timestamps and image readback separate from timed runs. Keep the VI image-view trial profile-only unless matched evidence justifies promotion. Never upload a local benchmark or enable hosted submission as a side effect of testing.

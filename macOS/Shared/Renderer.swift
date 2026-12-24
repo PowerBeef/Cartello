@@ -87,6 +87,13 @@ enum Renderer: String, CaseIterable, Sendable {
         where: key.hasPrefix)
         && key != "SDL_VULKAN_LIBRARY"
     }
+    #if CARTELLO_PROFILE
+      // Rust checks the marker and temp-root boundary before initializing Vulkan.
+      if diagnostics, self == .kosmickrisp, inherited["CARTELLO_TEST_DATA"] != nil,
+        let level = inherited["CARTELLO_GPU_TIMERS"], ["1", "2"].contains(level) {
+        result["PARALLEL_RDP_BENCH"] = level
+      }
+    #endif
     result["PARALLEL_RDP_SINGLE_THREADED_COMMAND"] = "1"
     if self == .kosmickrisp {
       result["VK_LOADER_SEARCH_ONLY_IN_BUNDLE"] = "1"

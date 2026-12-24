@@ -884,6 +884,19 @@ pub fn sd(device: &mut device::Device, opcode: u32) {
         return;
     }
 
+    if cached.is_none()
+        && phys_address < device::memory::MM_RDRAM_REGS as u64
+        && device.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_MODE != 0
+    {
+        device::cop0::add_cycles(device, 2 * device::memory::write_cycles(phys_address));
+        device::rdram::repeat(
+            device,
+            phys_address as usize,
+            device.cpu.gpr[rt(opcode) as usize],
+        );
+        return;
+    }
+
     device::memory::data_write(
         device,
         phys_address,

@@ -195,34 +195,29 @@ pub fn set_write_handler(
 }
 
 pub fn write_mem_repeat(device: &mut device::Device, address: u64, value: u32, mask: u32) {
-    if mask != 0xFFFFFFFF {
-        panic!("RDRAM write_mem_repeat called with mask {:#x}", mask);
-    }
+    // SB and SH also drive the other lanes of the repeated bus word.
+    let lane = mask.leading_zeros() as usize / 8;
+    let pair = (u64::from(value) << 32) | u64::from(value);
+    repeat(device, address as usize + lane, pair);
+}
 
-    let length = ((device.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_LENGTH_MASK)
-        + 1) as usize;
-    let masked_address = address as usize & RDRAM_MASK;
-
-    ui::video::check_rdram_write(masked_address as u32, length.next_multiple_of(4) as u32);
-
-    for offset in (0..length).step_by(4) {
-        let remaining = length - offset;
-        let word_mask = if remaining >= 4 {
-            0xFFFFFFFF
-        } else {
-            0xFFFFFFFF << (8 * (4 - remaining))
-        };
-        if let Some(word) = device
-            .rdram
-            .mem
-            .get_mut(masked_address + offset..masked_address + offset + 4)
-        {
-            let mut data = u32::from_ne_bytes(word.try_into().unwrap());
-            device::memory::masked_write_32(&mut data, value, word_mask);
-            word.copy_from_slice(&data.to_ne_bytes());
+// MI counts bytes from the enclosing 64-bit beat. Bursts wrap inside
+// the original 2 KiB page, even when the last byte crosses its end.
+pub(super) fn repeat(device: &mut device::Device, address: usize, pattern: u64) {
+    let start = address & RDRAM_MASK;
+    let count = (device.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_LENGTH_MASK)
+        as usize
+        + 1;
+    let length = count.saturating_sub(start & 7);
+    let first = length.min(2048 - (start & 2047));
+    for (base, size) in [(start, first), (start & !2047, length - first)] {
+        if size != 0 {
+            let aligned = base & !3;
+            let end = (base + size).next_multiple_of(4);
+            ui::video::check_rdram_write(aligned as u32, (end - aligned) as u32);
+            repeat_bytes(&mut device.rdram.mem, base, size, pattern.to_be_bytes());
         }
     }
-
     device.mi.regs[device::mi::MI_INIT_MODE_REG] &= !device::mi::MI_INIT_MODE;
     set_write_handler(device, write_mem);
 }
@@ -308,4 +303,25 @@ fn aligned_memory_preserves_snapshot_layout_and_address() {
         assert_eq!(memory.as_ptr(), address);
         assert_eq!(memory[size - 1], 17);
     }
+}
+
+fn repeat_bytes(mem: &mut [u8], base: usize, length: usize, bytes: [u8; 8]) {
+    for index in base..base + length {
+        // RDRAM is stored in native-endian u32 words.
+        if let Some(dest) = mem.get_mut(index ^ 3) {
+            *dest = bytes[index & 7];
+        }
+    }
+}
+
+#[test]
+fn partial_repeat_preserves_edges_and_word_order() {
+    let mut data = [0xff; 16];
+    repeat_bytes(&mut data, 3, 8, 0x0123456789abcdef_u64.to_be_bytes());
+    assert_eq!(
+        data,
+        [
+            0x67, 255, 255, 255, 0xef, 0xcd, 0xab, 0x89, 255, 0x45, 0x23, 1, 255, 255, 255, 255
+        ]
+    );
 }

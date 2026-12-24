@@ -1,0 +1,22 @@
+[package]
+name = "cartello-kernels"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[dev-dependencies]
+criterion = { package = "codspeed-criterion-compat", version = "=6.2.0", default-features = false, features = ["cargo_bench_support"] }
+proptest = "1"
+
+[[bench]]
+name = "vector"
+harness = false
+
+[profile.bench]
+debug = 1
+lto = "thin"

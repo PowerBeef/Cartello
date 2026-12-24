@@ -1,7 +1,7 @@
 use crate::{device, savestates};
 
 const MM_RDRAM_DRAM: usize = 0x00000000;
-const MM_RDRAM_REGS: usize = 0x03f00000;
+pub(super) const MM_RDRAM_REGS: usize = 0x03f00000;
 const MM_RSP_MEM: usize = 0x04000000;
 const MM_RSP_REGS: usize = 0x04040000;
 const MM_RSP_REGS_PC: usize = 0x04080000;
@@ -61,12 +61,27 @@ pub fn masked_write_64(dst: &mut u64, value: u64, mask: u64) {
 }
 
 #[inline(always)]
+fn kernel_64(status: u64) -> bool {
+    const KX: u64 = 1 << 7;
+    const KSU: u64 = 3 << 3;
+    let exception = device::cop0::COP0_STATUS_EXL | device::cop0::COP0_STATUS_ERL;
+    status & KX != 0 && (status & KSU == 0 || status & exception != 0)
+}
+
+#[inline(always)]
 pub fn translate_address(
     device: &mut device::Device,
     mut address: u64,
     access_type: AccessType,
 ) -> (u64, Option<u64>, bool) {
     if (address & 0xc0000000) != 0x80000000 {
+        // Cached XKPHYS (CCA 3) maps directly in 64-bit kernel mode.
+        // Keep the virtual address for the data cache just as for KSEG0.
+        if address >> 29 == 0x9800_0000_0000_0000u64 >> 29
+            && kernel_64(device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG])
+        {
+            return (address & 0x1fff_ffff, Some(address), false);
+        }
         if (address & 0xFFFFFFFF00000000) == 0x9000000000000000 {
             // this is a hack to support 64-bit addresses used by some homebrew
             address |= 0xA0000000;
@@ -84,7 +99,7 @@ pub fn translate_address(
 }
 
 // Uncached CPU write costs (n64-systembench: RDRAM U32W, RCP I/O W)
-fn write_cycles(phys_address: u64) -> u64 {
+pub(super) fn write_cycles(phys_address: u64) -> u64 {
     match phys_address as usize {
         MM_RDRAM_DRAM..MM_RDRAM_REGS => 12,
         MM_RSP_MEM..MM_DOM2_ADDR1 => 7,
@@ -195,5 +210,23 @@ pub fn init(device: &mut device::Device) {
             device.memory.memory_map_read[i] = device::cart::sc64::read_regs;
             device.memory.memory_map_write[i] = device::cart::sc64::write_regs;
         }
+    }
+}
+
+#[test]
+fn cached_kernel_physical_address() {
+    assert!(!kernel_64(0));
+    assert!(!kernel_64(0x88)); // Supervisor
+    assert!(!kernel_64(0x90)); // User
+    assert!(kernel_64(0x90 | device::cop0::COP0_STATUS_EXL));
+    assert!(kernel_64(0x88 | device::cop0::COP0_STATUS_ERL));
+    let mut dev = device::Device::new(false);
+    dev.cpu.cop0.regs[device::cop0::COP0_STATUS_REG] |= 0x80;
+    let addr = 0x9800_0000_0012_3450;
+    for op in [AccessType::Read, AccessType::Write] {
+        assert_eq!(
+            translate_address(&mut dev, addr, op),
+            (0x12_3450, Some(addr), false)
+        );
     }
 }

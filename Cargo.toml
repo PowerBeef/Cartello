@@ -55,3 +55,4 @@ strip = true
 inherits = "release"
 debug = true
 strip = false
+split-debuginfo = "packed"

@@ -12,6 +12,7 @@ CARGO_TARGET_DIR="${TMPDIR%/}/cartello-$(pwd | cksum | cut -d' ' -f1)-xcode"
 export SDKROOT LIBCLANG_PATH CARGO_TARGET_DIR
 swift=(xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -module-cache-path target/Modules -O -whole-module-optimization)
 variant=user
+profile=release
 out=target
 features=(--no-default-features)
 unset CARTELLO_PROFILE_BUILD
@@ -24,6 +25,10 @@ if [[ ${1:-} == internal || ${1:-} == profile ]]; then
     if [[ "$variant" == profile ]]; then
         export CARTELLO_PROFILE_BUILD=1
         swift+=(-D CARTELLO_PROFILE)
+        profile=release-with-debug
+        if [[ ${CARTELLO_TRIAL_UNORM:-0} == 1 ]]; then
+            out=target/lab/unorm
+        fi
     fi
 fi
 if [[ ${CARTELLO_DEV_SERVICES:-0} == 1 ]]; then
@@ -76,8 +81,8 @@ bin="$contents/MacOS"
 resources="$contents/Resources"
 mkdir -p "$frameworks" "$bin" "$resources"
 if [[ ${1:-} != swift ]]; then
-    cargo build --jobs "${CARGO_BUILD_JOBS:-4}" --locked --release --lib "${features[@]}"
-    cp "$CARGO_TARGET_DIR/release/libcartello.dylib" "$frameworks/"
+    cargo build --jobs "${CARGO_BUILD_JOBS:-4}" --locked --profile "$profile" --lib "${features[@]}"
+    cp "$CARGO_TARGET_DIR/$profile/libcartello.dylib" "$frameworks/"
     libraries=(libcartello.dylib)
     if [[ "$variant" != user ]]; then
         cp "$molten" "$frameworks/libMoltenVK.dylib"
@@ -90,6 +95,9 @@ if [[ ${1:-} != swift ]]; then
         chmod u+w "$frameworks/$name"
         install_name_tool -id "@rpath/$name" "$frameworks/$name"
         codesign -fs - "$frameworks/$name"
+        if [[ $variant == profile && $name == libcartello.dylib ]]; then
+            ditto "$CARGO_TARGET_DIR/$profile/$name.dSYM" "$scratch/$name.dSYM"
+        fi
     done
     cp macOS/Player/Core.h "$resources/Core.h"
     python3 macOS/Dependencies/package.py record "$contents" "$variant"
@@ -115,9 +123,33 @@ if [[ "$variant" != user ]]; then
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
 fi
 plutil -lint "$contents/Info.plist"
-"${swift[@]}" -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift \
-    -L "$frameworks" -lcartello -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' -o "$bin/CartelloPlayer"
-"${swift[@]}" macOS/Shared/*.swift macOS/App/*.swift -o "$bin/Cartello"
+compile_app() {
+    local module="$1"
+    shift
+    local debug_flags=()
+    if [[ $variant == profile ]]; then
+        debug_flags=(-g -emit-executable -emit-module-path "$scratch/$module.swiftmodule")
+    fi
+    "${swift[@]}" ${debug_flags[@]+"${debug_flags[@]}"} "$@" -o "$bin/$module"
+}
+compile_app CartelloPlayer -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift \
+    -L "$frameworks" -lcartello -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
+compile_app Cartello macOS/Shared/*.swift macOS/App/*.swift
+if [[ $variant == profile ]]; then
+    for exe in CartelloPlayer Cartello; do
+        mv "$bin/$exe.dSYM" "$scratch/"
+    done
+    # Keep debug data out of the signed bundle. Retain earlier UUIDs for old traces.
+    mkdir -p "$out/Symbols"
+    for symbols in "$scratch"/*.dSYM; do
+        name=$(basename "$symbols" .dSYM)
+        image="$bin/$name"
+        [[ $name != libcartello.dylib ]] || image="$frameworks/$name"
+        uuid=$(xcrun dwarfdump --uuid "$image" | awk 'NR==1 {print $2}')
+        [[ -n $uuid && $uuid == "$(xcrun dwarfdump --uuid "$symbols" | awk 'NR==1 {print $2}')" ]]
+        ditto "$symbols" "$out/Symbols/$uuid.dSYM"
+    done
+fi
 python3 macOS/Dependencies/package.py audit "$contents" "$variant"
 codesign -fs - "$bin/CartelloPlayer"
 codesign -fs - "$app"

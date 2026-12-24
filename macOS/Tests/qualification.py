@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -187,19 +188,43 @@ def validation(app, root):
     (layers / layer).write_text(json.dumps(data))
     extra = dict(VK_LAYER_PATH=str(layers), VK_LOADER_LAYERS_ENABLE="VK_LAYER_KHRONOS_validation",
                  VK_KHRONOS_VALIDATION_VALIDATE_SYNC="true", VK_LOADER_DEBUG="error,warn,layer")
-    run(app, game, "kosmickrisp", root, fields=110, extra=extra)
-    log = (root / "player.log").read_text()
-    check("libVkLayer_khronos_validation" in log, "Validation layer was not loaded")
-    print("Khronos validation ran on KosmicKrisp without reported errors")
+    for case in ("fill", "interlace"):
+        if case == "interlace":
+            game.write_bytes(video_test(clipped32=True, pal=True, interlace=True))
+        options = {"ssaa": case == "interlace"}
+        run(app, game, "kosmickrisp", root, fields=110, extra=extra, options=options, save=True)
+        if case == "interlace":
+            run(app, game, "kosmickrisp", root, fields=90, extra=extra, options=options, load=True)
+        log = (root / "player.log").read_text()
+        check("libVkLayer_khronos_validation" in log, "Validation layer was not loaded")
+        print("Khronos synchronization validation passed on KosmicKrisp", case)
+
+
+def metal_validation(app, root):
+    game = initialize(root)
+    # The global shader validator crashed during MTL4GPUDebugCommandBuffer
+    # preCommit on macOS 27.3. Keep its heap instrumentation off in this lane.
+    extra = dict(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="0")
+    run(app, game, "kosmickrisp", root, fields=90, extra=extra, timeout=90)
+    messages = (root / "player.log").read_text(errors="replace")
+    errors = [line for line in messages.splitlines() if re.search(
+        r"validation.*(error|failure)|failed assertion|out.of.bounds|invalid resource access|GPU fault",
+        line, re.I)]
+    check(not errors, "Metal validation failure " + str(errors[:3])[:800])
+    check(re.search("API Validation Enabled", messages, re.I),
+          "Could not verify that Metal API validation was enabled")
+    print("Metal API validation passed on KosmicKrisp")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=APP)
-    parser.add_argument("--only", choices=["states", "isolation", "modes", "clipped", "validation"])
+    parser.add_argument("--only", choices=["states", "isolation", "modes", "clipped", "validation", "metal"])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
+        if args.only == "metal":
+            metal_validation(args.app, base / "metal")
         if args.only == "validation":
             validation(args.app, base / "validation")
         if args.only in (None, "states"):

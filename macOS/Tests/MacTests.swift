@@ -125,6 +125,14 @@ enum Tests {
       check((clean["VK_LOADER_SEARCH_ONLY_IN_BUNDLE"] == "1") == (renderer == .kosmickrisp))
       // Only a diagnostic launch may force the copy path for comparisons.
       check(clean["PARALLEL_RDP_ALLOW_EXTERNAL_HOST"] == nil)
+      let timers = ["PARALLEL_RDP_BENCH": "9", "CARTELLO_GPU_TIMERS": "2",
+        "CARTELLO_DIAGNOSTICS": "1", "CARTELLO_TEST_DATA": "/test"]
+      check(renderer.environment(["PARALLEL_RDP_BENCH": "2"])["PARALLEL_RDP_BENCH"] == nil)
+      #if CARTELLO_PROFILE
+        check(renderer.environment(timers)["PARALLEL_RDP_BENCH"] == (renderer == .kosmickrisp ? "2" : nil))
+      #else
+        check(renderer.environment(timers)["PARALLEL_RDP_BENCH"] == nil)
+      #endif
       let forceCopy = ["PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0"]
       check(renderer.environment(forceCopy)["PARALLEL_RDP_ALLOW_EXTERNAL_HOST"] == nil)
       let diagnostic = renderer.environment([

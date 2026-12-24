@@ -9,10 +9,52 @@
 
 namespace AppleProfile {
 static uint64_t triangles, rectangles, conflict_ns, render_ns, present_ns;
-static bool active, trace;
+static bool active, trace, timers;
+static uint64_t warmup;
+
+static bool start(Vulkan::Device &device) {
+  timers = active && getenv("PARALLEL_RDP_BENCH");
+  if (!timers)
+    return true;
+  const auto &limits = device.get_gpu_properties().limits;
+  uint32_t count = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(device.get_physical_device(), &count, nullptr);
+  std::vector<VkQueueFamilyProperties> families(count);
+  vkGetPhysicalDeviceQueueFamilyProperties(device.get_physical_device(), &count, families.data());
+  if (!(limits.timestampPeriod > 0) || !limits.timestampComputeAndGraphics)
+    return false;
+  for (auto index : {Vulkan::QUEUE_INDEX_GRAPHICS, Vulkan::QUEUE_INDEX_COMPUTE}) {
+    auto family = device.get_queue_info().family_indices[index];
+    if (family >= count || families[family].timestampValidBits != 64)
+      return false;
+  }
+  const char *skip = getenv("CARTELLO_TIMER_SKIP");
+  warmup = skip ? strtoull(skip, nullptr, 10) : 0;
+  return true;
+}
+
+// Only drain at the measurement boundaries in the opt-in diagnostic run.
+static void finish(Vulkan::Device &device, uint64_t end) {
+  if (!timers || end <= warmup)
+    return;
+  device.wait_idle();
+  device.timestamp_log([&](const std::string &tag, const Vulkan::TimestampIntervalReport &r) {
+    fprintf(stderr, "CARTELLO_TIMER_V1 %llu %llu %s %.9g %.9g %.9g\n",
+            (unsigned long long)warmup, (unsigned long long)end, tag.c_str(),
+            1e6 * r.time_per_accumulation, 1e6 * r.time_per_frame_context,
+            r.accumulations_per_frame_context);
+  });
+}
 static unsigned readback_period = 30;
 
 static void sample(Vulkan::Device &device, uint64_t field, uint64_t waits) {
+  if (AppleTrace::log)
+    os_signpost_event_emit(AppleTrace::log, OS_SIGNPOST_ID_EXCLUSIVE, "VI", "field=%llu",
+                           (unsigned long long)field);
+  if (timers && field + 1 == warmup) {
+    device.wait_idle();
+    device.timestamp_log_reset();
+  }
   if (trace)
     printf("CARTELLO_V1 COST %llu %llu %llu %llu\n", (unsigned long long)field,
            (unsigned long long)conflict_ns, (unsigned long long)render_ns,

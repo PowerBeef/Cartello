@@ -18,7 +18,7 @@ DRIVERS = {"moltenvk": "14", "kosmickrisp": "28"}
 
 def run(app, game, driver, root, fields=180, readback=True, extra=None, options=None,
         warmup=0, load=False, save=False, timeout=60, expected_fault=None, uncapped=False,
-        legacy=False):
+        legacy=False, on_ready=None, stop_when=None):
     if not (root / ".cartello-test").is_file() or not root.resolve().is_relative_to(
             Path(tempfile.gettempdir()).resolve()):
         raise ValueError("Use a marked temporary directory")
@@ -28,7 +28,8 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                     volume=0.0, players=1, deadzone=10.0, rumble=False, swapAB=False, keyboardOnly=True)
     settings.update(options or {})
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("CARTELLO_", "VK_", "MESA_", "GRANITE_", "PARALLEL_RDP_", "SDL_VULKAN"))}
+           if not k.startswith(("CARTELLO_", "VK_", "MESA_", "GRANITE_", "PARALLEL_RDP_", "SDL_VULKAN",
+                                "MTL_", "METAL_", "DYLD_INSERT_LIBRARIES"))}
     env.update(CARTELLO_TEST_DATA=str(root), CARTELLO_DIAGNOSTICS="1", CARTELLO_READBACK=str(int(readback)))
     env.update(extra or {})
     if expected_fault:
@@ -78,6 +79,8 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                     errors.append(line[:400])
                 if line == "CARTELLO_READY":
                     timings["ready"] = t
+                    if on_ready:
+                        on_ready(process.pid)
                     progress_deadline = time.monotonic() + 15
                     if uncapped:
                         process.stdin.write(chr(4))
@@ -143,6 +146,8 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                     if save and index == fields + warmup - 25:
                         process.stdin.write(chr(1))
                         process.stdin.flush()
+                    if stop_when and not process.stdin.closed and stop_when():
+                        process.stdin.close()
                     if index + 1 >= warmup + fields and not process.stdin.closed:
                         process.stdin.close()
             status = process.wait(timeout=10)
@@ -167,6 +172,10 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
         if (status != code or errors != [stage]
                 or any((phase in timings) != (code == 23) for phase in ("running", "ready", "present"))):
             raise RuntimeError(f"Unexpected exit for {stage}: {status}, {timings}, {errors}")
+        return
+    if stop_when:
+        if status or errors or not gpu or gpu[0] != DRIVERS[driver] or not stop_when():
+            raise RuntimeError(f"Incomplete guest test (exit {status}, errors {errors})")
         return
     if status or errors or not gpu or gpu[0] != DRIVERS[driver] or len(stamps) < fields or "present" not in timings:
         raise RuntimeError(f"Exit {status}, events {timings}, errors {errors}, fields {len(stamps)}")

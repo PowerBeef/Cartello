@@ -1,11 +1,30 @@
 #pragma once
 #include <atomic>
+#include <os/signpost.h>
 
 // Optional slow-call trace for the profiling player. The single local WSI
 // owns this table. Install once before handing it to the device or any workers.
 namespace AppleTrace {
+static os_log_t log;
+struct Scope {
+  const char *label;
+  os_signpost_id_t id = OS_SIGNPOST_ID_INVALID;
+  explicit Scope(const char *stage, uint64_t field = UINT64_MAX) : label(stage) {
+    if (log && os_signpost_enabled(log)) {
+      id = os_signpost_id_generate(log);
+      os_signpost_interval_begin(log, id, "Player", "%{public}s field=%llu",
+                                 stage, (unsigned long long)field);
+    }
+  }
+  ~Scope() {
+    if (id != OS_SIGNPOST_ID_INVALID)
+      os_signpost_interval_end(log, id, "Player", "%{public}s", label);
+  }
+};
+
 struct Timer {
   const char *name;
+  Scope scope{name};
   uint64_t start = SDL_GetTicksNS();
   ~Timer() {
     auto end = SDL_GetTicksNS();

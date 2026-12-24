@@ -1,0 +1,135 @@
+# Cartello development and measurement guide
+
+Run these commands from the checkout root on an Apple silicon Mac with a graphical session. Start with the [native build prerequisites](README.md#build). Use Python 3.14+ for the test runners. The optional developer tools use uv, CMake, Ninja, LLVM 23 and Xcode 27. The build script remains the entry point for the signed app. Only the internal and profile variants include MoltenVK.
+
+## 1. Establish accuracy before measuring speed
+
+[setup.py](Tools/setup.py) downloads and builds the requested components in ignored `target/lab` directories. It uses a private rustup installation, Rust 1.100.1, nightly-2026-07-16 and nust64 0.4.1. It leaves shell profiles unchanged. Use a trusted checkout and network access for setup. Review changes to pinned revisions before updating them.
+
+```sh
+./macOS/build.sh test
+./macOS/build.sh
+python3 -B -m unittest discover -s macOS/Tests
+python3 -B macOS/Tools/setup.py base
+python3 -B macOS/Tests/accuracy.py base --baseline macOS/Tests/nemu-base.json
+```
+
+The pinned [nemu64-test](https://github.com/thelemmy/nemu64-test/tree/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b) base suite runs in a public KosmicKrisp helper against disposable storage. The ISViewer adapter requires a marked test root and explicit opt-in. It writes at most 8 MiB of guest text outside the control stream. No diagnostic fields enter the saved device.
+
+The [reviewed baseline](Tests/nemu-base.json) has **2,802 passes and 1,887 failures out of 4,689 tests**. The largest failure groups include COP1 arithmetic and conversions. A matching baseline means the same failures remain. Two independent runs agreed on the image, names, counts and multiset of failure IDs. An earlier image layout hit an exception storm during privilege testing. Preserve the toolchain and path remapping when reproducing the image. Treat a changed binary as a new test input.
+
+Add `--output target/lab/before.json` on a reference run to retain the failure IDs. Use an unused filename. On the candidate run, use `--baseline target/lab/before.json --output target/lab/after.json`. A full baseline allows improvements and rejects added failures. The compact tracked fingerprint requires review for *any* change. An unbaselined run returns failure if the guest reports failures. Empty, incomplete, timed-out or mismatched runs cannot pass. Build and run other groups separately with the same group name, for example `timing`, `cycle` or `cop0hazard`. Those groups have no approved baseline here.
+
+The base suite exposed stores to the read-only PIF boot ROM, partial and doubleword MI repeat writes and cached kernel physical addressing. The fixes preserve the serialized register and memory layout. See [save transfer and driver tests](README.md#graphical-checks) for the separate release checks.
+
+## 2. Diagnose one field or stage
+
+```sh
+./macOS/build.sh profile
+python3 -B macOS/Tests/profile_player.py time
+```
+
+The profile build keeps UUID-indexed Swift, Rust and C++ dSYMs outside the app in `target/profile/Symbols`. It generates a clangd compilation database from the profile compiler arguments. A full profile build refreshes the database when the native sources change. Keep generated shader sources in Cargo's build directory available while indexing.
+
+Choose one mode per question. The [runner](Tests/profile_player.py) creates a local ID under `target/lab/traces`. It verifies matching helper and core UUIDs, waits for readiness and attaches Instruments to that specific CartelloPlayer PID for four seconds. It launches only the generated graphics fixture. A capture can require local Instruments permission.
+
+| Mode | Use |
+| --- | --- |
+| `time`, `cpu`, `counters` | Identify native stacks, sample CPU work or investigate a hot instruction sequence. |
+| `metal`, `game`, `system` | Locate command submission, scheduling or presentation waits. |
+| `memory`, `allocations` | Compare resident memory and live allocation patterns. GPU resources may be absent from allocation totals. |
+| `calls` | Record host call durations and per-field CPU costs without GPU timestamps. |
+| `control`, `timers-1`, `timers-2` | Check diagnostic overhead and Granite stage timing. |
+
+Read `tracks.txt` for track names. For a Time Profiler trace, substitute the printed ID in the first line.
+
+```sh
+trace=target/lab/traces/RUN_ID/player.trace
+xcrun xctrace show "$trace" --track 'Time Profiler' --calltree Profile --top-functions
+xcrun xctrace show "$trace" --track 'Points of Interest' --list 'List: Regions of Interest'
+```
+
+Use the VI field number to correlate render, scanout, RDRAM conflicts and present/acquire intervals. A host call can block while waiting for something else. Inclusive sample weights and nested GPU intervals overlap. The Instruments MCP report and Xcode call tree aggregate samples differently. Prefer native frames for attribution.
+
+## 3. Check graphics independently
+
+```sh
+python3 -B macOS/Tools/setup.py conformance
+python3 -B macOS/Tests/accuracy.py conformance
+./macOS/build.sh internal test
+./macOS/build.sh internal
+python3 -B macOS/Tests/smoke.py
+python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
+python3 -B macOS/Tests/qualification.py
+python3 -B macOS/Dependencies/shaders.py --validate
+python3 -B macOS/Tests/qualification.py --only validation
+python3 -B macOS/Tests/qualification.py --only metal
+```
+
+The conformance runner builds [upstream ParaLLEl-RDP](https://github.com/Themaister/parallel-rdp/tree/1cecd042b2619bc505c12bfdc713808386f2b54d) separately with its Angrylion reference. It selects the public bundle's Vulkan loader and KosmicKrisp manifest. The runner checks the driver, suite name and explicit success. Twelve raster and VI suites each require three iterations. The texture tile loader runs its own fixed TMEM matrix with one final verdict. The reference checks include fills, textures, depth, coverage, scaling and divot filtering. These results describe the pinned external implementation on the packaged driver. Cartello's own vendored integration is exercised by the smoke and qualification commands.
+
+The Vulkan validation lane covers fill and interlaced SSAA save/restore. The Metal lane requires an explicit API validation activation message. **Keep global Metal shader validation off on this configuration.** With both validators enabled, the internal helper crashed on macOS 27.3 during MetalTools heap tracking in MTL4GPUDebugCommandBuffer preCommit. The cause is unresolved. An API-only pass gives no assurance about shader memory accesses.
+
+Granite diagnostics require the profile helper, a test directory, KosmicKrisp and a validated level. The runner requests 60 warmup fields, checks timestamp support on both queue families and rejects missing or invalid intervals. Results include microseconds per call and per frame context. On one M6 fill run, control measured 395 VI/s and the two timer levels measured 262 and 248 VI/s. Keep diagnostic, readback and timing runs separate.
+
+## 4. Evaluate one change
+
+The included profile-only trial omits mutable sRGB views on three VI image paths where Cartello samples the UNORM view. The change is applied to staged C++ sources. Pinned upstream files remain unchanged. The public and internal builds retain the original policy.
+
+```sh
+./macOS/build.sh profile
+CARTELLO_TRIAL_UNORM=1 ./macOS/build.sh profile
+python3 -B macOS/Tests/compare_runs.py --reference target/profile/Cartello.app \
+  --candidate target/lab/unorm/Cartello.app --fast --fields 600 --pairs 5
+```
+
+Use the same profile bundle on both sides and one short pair to check harness noise. Use a separate invocation without `--fast` for pacing. Keep power mode, display, thermal state and competing workloads steady. The runner records host conditions at the start and compares them at the end. The display value is the main screen's maximum refresh rate. The application cache is fresh each launch. OS caches are uncontrolled.
+
+The [paired runner](Tests/compare_runs.py) verifies build identity and runtime metadata, checks VI and final hashes before timing, then alternates AB and BA with readback disabled. It writes a manifest, check result, JSONL rows, summary and local Bencher metrics below `target/lab/results`. A missing summary means the comparison did not complete. Keep each run directory intact.
+
+The screening rule needs at least five uncapped pairs. All paired VI/s gains must reach the predeclared minimum (default 3%) and pass tail, memory, audio and stall checks. This rule does not provide a confidence interval. In the first five-pair M6 trial, both image stages matched, paired changes ranged from −4.9% to +7.5%, and their median was −4.1%. **Inconclusive.** Leave the optimization off. This synthetic workload cannot establish gameplay performance.
+
+### Vector arithmetic, assembly and coverage
+
+```sh
+./macOS/build.sh benchmark
+cargo test --locked --manifest-path macOS/Benchmarks/Cargo.toml --test lanes
+cargo bench --locked --manifest-path macOS/Benchmarks/Cargo.toml --bench vector
+python3 -B macOS/Tools/setup.py rust-tools
+bash macOS/Tools/rust_checks.sh assembly
+bash macOS/Tools/rust_checks.sh coverage
+```
+
+For [local CodSpeed wall-time results](https://codspeed.io/docs/ai/coding-agents), the macOS runner uses Homebrew Bash for Samply profiling. The script checks for `/opt/homebrew/bin/bash` first. Install the optional project tools and run the isolated workload with
+
+```sh
+python3 -B macOS/Tools/setup.py codspeed
+bash macOS/Tools/rust_checks.sh codspeed
+```
+
+The project pins cargo-codspeed 6.2.0 and the arm64 runner 5.8.3. It always passes `--skip-upload`. The wrapper checks that a new result contains the expected benchmark and valid timing rounds. Inspect the local JSON and Samply profile in the private directory printed under `target/lab`. Keep the entire directory local, including environment metadata. The benchmark name describes one batch of 256 vector operations. Criterion may compare a run with a previous local invocation even when the binary or conditions changed. Use matched builds for any speedup claim.
+
+The [developer crate](Benchmarks/Cargo.toml) imports the actual private NEON helpers. It compares saturation, accumulator slices, unsigned products and shuffles against independent scalar results. Retain minimized Proptest cases. The CodSpeed-compatible Criterion benchmark checks a dependent batch of 256 VMUDH kernels before timing. It excludes emulator dispatch. The developer crate has a separate lockfile and contributes no player dependencies.
+
+The assembly check prints the linked VMUDH function, compiler output and an LLVM MCA estimate for the shipping apple-m1 target. Verify estimates on hardware. The coverage command instruments Rust library unit tests with a private matching toolchain and an independent Cargo directory. It excludes graphical integration runs, Swift and C++. For build timings use `cargo build --timings --locked --lib --release` with the [native build environment](README.md#build). Keep profile-guided optimization disabled until representative CPU evidence and separate held-out workloads justify a trial.
+
+## Local assistant tools
+
+```sh
+python3 -B macOS/Tools/setup.py agents
+target/lab/instruments/.venv/bin/python -B macOS/Tools/check_mcp.py
+```
+
+Use a new trusted Codex session rooted at Cartello after setup. The [project configuration](../.codex/config.toml) defines the following tools. Run the check with a completed pair ID and a Time Profiler ID as two extra arguments to exercise analysis as well as discovery. No hosted credentials are needed for this check.
+
+| Service | Scope |
+| --- | --- |
+| Cartello results | Four read-only tools list synthetic IDs, detect the first differing stage, summarize hitches and recheck paired rows. DuckDB runs in memory with external access disabled. |
+| Cartello Instruments | The pinned [Apple Instruments MCP](https://github.com/dogo/apple-instruments-mcp/tree/7396354ddce802fe9ffe39e745fca02fc8a6f1e3) analyzes existing time and allocation traces. The wrapper accepts local run IDs only. Capture stays in the reviewed runner. |
+| Serena | Read-only symbol navigation for Rust and C++ with rust-analyzer and clangd. The first startup can download the pinned language server. Generated results and cartridge folders are ignored. Use the existing Swift tools for SwiftUI. |
+| Bencher | Hosted history is disabled by default. Only project, benchmark, testbed and performance queries are configured. No submission tools or account tokens are included. |
+| CodSpeed | The local adapter runs without uploading results. The connected plugin can query already available hosted results. No CI upload is configured. |
+
+Use the existing Apple graphics skills for targeted captures, Axiom for SwiftUI and concurrency, Sosumi and Context7 for documentation, and GitHub for trusted workflow checks. Keep private game data, saves, account material, traces, symbols and raw logs out of reports and CI.
+
+The four project skills are [accuracy](../.agents/skills/cartello-accuracy/SKILL.md), [profiling](../.agents/skills/cartello-profile/SKILL.md), [comparison](../.agents/skills/cartello-compare/SKILL.md) and [compatibility](../.agents/skills/cartello-compatibility/SKILL.md). The manual native workflow runs negative parser fixtures and scalar vector checks before the existing Mac build and graphics checks.

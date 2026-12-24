@@ -653,18 +653,20 @@ static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles
     if (const char *value = getenv("CARTELLO_PROFILE_STRIDE"))
       AppleProfile::readback_period = unsigned(std::max(1, atoi(value)));
     AppleProfile::trace = SDL_GetHintBoolean("CARTELLO_PROFILE_TRACE", false);
+    if (SDL_GetHintBoolean("CARTELLO_SIGNPOSTS", false))
+      AppleTrace::log = os_log_create("io.github.powerbeef.cartello.profile", OS_LOG_CATEGORY_POINTS_OF_INTEREST);
     options.lean_memory_mode = mesa && SDL_GetHintBoolean("CARTELLO_PROFILE_LEAN", true);
     options.memory_priorities = !(mesa && SDL_GetHintBoolean("CARTELLO_PROFILE_POOL", false));
     printf("CARTELLO_V1 PROFILE %d %d\n", options.lean_memory_mode, !options.memory_priorities);
   }
-  configure |= AppleProfile::trace;
+  configure |= AppleProfile::trace || AppleTrace::log;
 #endif
   if (!configure)
     return surface.init_simple(1, handles);
   if (!surface.init_context_from_platform(1, handles))
     return false;
 #ifdef CARTELLO_PROFILE
-  if (AppleProfile::trace)
+  if (AppleProfile::trace || AppleTrace::log)
     AppleTrace::install(surface.get_context());
 #endif
   auto device = Util::make_handle<Vulkan::Device>();
@@ -744,6 +746,10 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
         SDL_GetHintBoolean("PARALLEL_RDP_ALLOW_EXTERNAL_HOST", true))
       return "alignment";
   }
+#ifdef CARTELLO_PROFILE
+  if (!AppleProfile::start(device))
+    return "timestamps";
+#endif
   auto cache = open_pipeline_cache(device, cache_path);
   if (test_failure("processor"))
     return "processor";
@@ -845,6 +851,10 @@ void rdp_close() {
     processor = nullptr;
   }
   if (wsi) {
+#ifdef CARTELLO_PROFILE
+    if (graphics_ready)
+      AppleProfile::finish(wsi->get_device(), field_index);
+#endif
     if (graphics_ready && !pipeline_cache_path.empty()) {
       try { save_pipeline_cache(wsi->get_device()); }
       catch (...) { LOGW("Skipping pipeline cache write.\n"); }
@@ -973,7 +983,13 @@ static void render_frame(Vulkan::Device &device) {
     }
   }
 
-  Vulkan::ImageHandle image = processor->scanout(options);
+  Vulkan::ImageHandle image;
+  {
+#ifdef CARTELLO_PROFILE
+    AppleTrace::Scope scope("VI scanout", field_index);
+#endif
+    image = processor->scanout(options);
+  }
   valid_scanout = bool(image);
 
   Vulkan::ResourceLayout vertex_layout = {};
@@ -1078,6 +1094,7 @@ void rdp_set_vi_register(uint32_t reg, uint32_t value) {
 void rdp_render_frame() {
   auto &device = wsi->get_device();
 #ifdef CARTELLO_PROFILE
+  AppleTrace::Scope scope("Render", field_index);
   const auto start = SDL_GetTicksNS();
 #endif
   render_frame(device);
@@ -1091,6 +1108,7 @@ bool rdp_update_screen() {
     return true;
   }
 #ifdef CARTELLO_PROFILE
+  AppleTrace::Scope scope("Present and acquire", field_index);
   const auto start = SDL_GetTicksNS();
 #endif
   bool success = wsi->end_frame() && wsi->begin_frame();
@@ -1144,6 +1162,7 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
   if (stamp <= completed)
     return;
 #ifdef CARTELLO_PROFILE
+  AppleTrace::Scope scope("RDRAM conflict", field_index);
   // Include the submission that resolves the hazard. Leave the common,
   // conflict-free path alone.
   const auto start = SDL_GetTicksNS();

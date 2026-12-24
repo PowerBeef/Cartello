@@ -170,6 +170,8 @@ mv target/Modules "target/Modules.previous-$(date +%Y%m%d-%H%M%S)"
 
 ## Verify
 
+See the [development and measurement guide](Development.md) for pinned guest accuracy tests, symbolized Instruments captures, independent graphics comparisons, paired KosmicKrisp trials and project-local assistant tools.
+
 ### Local checks
 
 A signature check and a bundle audit inspect the existing public build without starting the player.
@@ -211,6 +213,7 @@ Shader and Vulkan validation additionally need `spirv-tools` and `vulkan-validat
 ```sh
 python3 macOS/Dependencies/shaders.py --validate
 python3 -B macOS/Tests/qualification.py --only validation
+python3 -B macOS/Tests/qualification.py --only metal
 ```
 
 ### Compare renderers
