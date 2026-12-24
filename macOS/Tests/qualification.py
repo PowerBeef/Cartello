@@ -85,6 +85,11 @@ def isolation(app, root):
     helper = path / "MacOS/CartelloPlayer"
     manifest = path / "Resources/vulkan/icd.d/cartello_kk.json"
     original = manifest.read_bytes()
+    variant = json.loads((path / "Resources/core.json").read_text())["variant"]
+    check(variant in ("user", "internal"), "Use a public or internal release build")
+    public = variant == "user"
+    reference = path / "Frameworks/libMoltenVK.dylib"
+    check(reference.exists() == (not public), "Unexpected driver inventory")
     env = dict(os.environ, CARTELLO_TEST_DATA=str(root), VK_DRIVER_FILES="/invalid", SDL_VULKAN_LIBRARY="/invalid")
 
     def rejected(driver, code):
@@ -101,6 +106,8 @@ def isolation(app, root):
               f"Bad request not rejected cleanly: {proc.returncode} {proc.stdout[:150]}")
 
     rejected("unknown", 2)
+    if public:
+        rejected("moltenvk", 2)
     for name in ["libvulkan.1.dylib", "libvulkan_kosmickrisp.dylib", "libSPIRV-Tools.dylib"]:
         lib = path / "Frameworks" / name
         saved = lib.rename(lib.with_suffix(".missing"))
@@ -114,16 +121,23 @@ def isolation(app, root):
     # Omitting the driver must still require a valid KosmicKrisp bundle.
     rejected(None, 20)
     check(not (root / "cache").exists(), "Failed startup populated a cache")
-    result = run(local, game, "moltenvk", root, fields=75)
-    check("import" in result["gpu"] or "copy" in result["gpu"], "Explicit reference failed")
+    reference_cache = root / "cache/moltenvk-pipelines.bin"
+    safe = None
+    if not public:
+        result = run(local, game, "moltenvk", root, fields=75)
+        check("import" in result["gpu"] or "copy" in result["gpu"], "Explicit reference failed")
+        safe = reference_cache.read_bytes()
     manifest.write_bytes(original)
     cache = root / "cache/kosmickrisp-pipelines.bin"
-    safe = (root / "cache/moltenvk-pipelines.bin").read_bytes()
-    for payload in [safe, b"corrupt cache"]:
+    cache.parent.mkdir(exist_ok=True)
+    for payload in (safe, b"corrupt cache"):
+        if payload is None:
+            continue
         cache.write_bytes(payload)
         result = run(local, game, "kosmickrisp", root, fields=75)
         check("discarded" in result["gpu"], "Unexpected cache reuse")
-        check((root / "cache/moltenvk-pipelines.bin").read_bytes() == safe, "Cache collision")
+        if safe is not None:
+            check(reference_cache.read_bytes() == safe, "Cache collision")
     result = run(local, game, "kosmickrisp", root, fields=75, legacy=True)
     check("import warm" in result["gpu"], "Default host import or cache reuse unavailable")
     check(result["allocator"] == "lean", "Expected smaller allocation blocks on KosmicKrisp")
@@ -138,6 +152,9 @@ def isolation(app, root):
                   ("processor", 22), ("acquire", 22), ("present", 23)]:
         run(local, game, "kosmickrisp", root, fields=75, expected_fault=fault)
         check(stored_files() == before, f"Files changed on {fault[0]} failure")
+    if public:
+        check(not reference_cache.exists(), "Public player created a reference cache")
+        print("Public player rejected MoltenVK and used only KosmicKrisp")
     print("Classified five startup failures and a runtime failure without rewriting data or caches")
 
 

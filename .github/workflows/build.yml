@@ -12,6 +12,11 @@ on:
     branches: ["main"]
   merge_group:
 
+# Keep one Mac job per revision. Never supersede a release with a branch build.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -28,13 +33,18 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           target: aarch64-apple-darwin
+          components: clippy
           cache: ${{ github.ref_type != 'tag' }}
       - name: Check the Apple silicon core and Swift sources
         if: github.ref_type != 'tag'
         run: |
           test "$(uname -m)" = arm64
-          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          developer="$(xcode-select -p)"
+          LIBCLANG_PATH="$developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export SDKROOT LIBCLANG_PATH
+          echo "SDKROOT=$SDKROOT" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
           unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
           cargo build --locked --lib
           cargo tree --locked --edges normal,build --prefix none > "$RUNNER_TEMP/public-dependencies"
@@ -44,11 +54,26 @@ jobs:
           fi
           xcrun swiftc -frontend -parse macOS/Shared/*.swift macOS/App/*.swift macOS/Player/*.swift
           sdk=$(xcrun --sdk macosx --show-sdk-version)
+          echo "Mac SDK $sdk on $(sw_vers -productVersion)" >> "$GITHUB_STEP_SUMMARY"
           if [[ ${sdk%%.*} -ge 27 ]]; then
             xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck macOS/Shared/*.swift macOS/App/*.swift
             xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift
-            ./macOS/build.sh test
+            if [[ $(sw_vers -productVersion | cut -d. -f1) -ge 27 ]]; then
+              ./macOS/build.sh test
+              echo "Swift type checks and native tests passed." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Swift type checks passed. Running native tests requires macOS 27." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::notice::Swift syntax only. Native tests require macOS 27 and its SDK."
+            echo "Swift syntax only. Native qualification is still required." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Lint default and all-feature builds on the same Mac
+        if: github.ref_type != 'tag'
+        run: |
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          cargo clippy --locked --lib --tests -- -D warnings
+          cargo clippy --locked --lib --tests --all-features -- -D warnings
       - name: Build the KosmicKrisp-only app
         if: github.ref_type == 'tag'
         run: |
@@ -58,8 +83,9 @@ jobs:
             exit 1
           }
           brew install cmake ninja pkgconf python@3.14 llvm
-          export PATH="$(brew --prefix python@3.14)/libexec/bin:$PATH"
-          echo "$(brew --prefix python@3.14)/libexec/bin" >> "$GITHUB_PATH"
+          python_prefix="$(brew --prefix python@3.14)"
+          export PATH="$python_prefix/libexec/bin:$PATH"
+          echo "$python_prefix/libexec/bin" >> "$GITHUB_PATH"
           ./macOS/build.sh
       - name: Import Codesign Certs
         if: github.ref_type == 'tag'

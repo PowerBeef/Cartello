@@ -247,6 +247,7 @@ The smoke test needs an active graphical session, Python 3.14+ with Zstandard su
 ./macOS/build.sh
 ./macOS/build.sh test
 python3 -B macOS/Tests/smoke.py
+python3 -B macOS/Tests/qualification.py --only isolation --app target/Cartello.app
 ```
 
 The internal suite checks driver isolation, state transfer, memory paths and output scaling using disposable data directories. These checks open player windows.

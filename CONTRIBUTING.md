@@ -58,7 +58,7 @@ To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) wit
 | Native bridge or shared graphics code | Build the public and internal apps. Check the settings keys, driver IDs and player messages on both sides of the bridge. See [verification](macOS/README.md#verify) for separate runtime checks. |
 | Packaging | Build the public app and follow [the archive instructions](macOS/README.md#package-the-public-app). Check the extracted bundle and the recorded SHA-256. |
 
-The [build workflow](.github/workflows/build.yml) builds the Apple silicon core and parses Swift sources on hosted Macs. It also runs the native unit suites when the SDK supports macOS 27. Only the verified Mac archive goes into draft releases. Native Mac qualification is a [separate manual workflow](.github/workflows/native-macos.yml) for a trusted Apple silicon runner. Its graphics steps use synthetic fixtures and require an active desktop session. Performance comparisons and long gameplay sessions are optional, separate tasks.
+The [portable checks](.github/workflows/lint.yml) run Rust formatting and the Python test suite on Linux. The [build workflow](.github/workflows/build.yml) shares one Apple silicon runner across the core build, Swift parsing and both Clippy configurations. Its summary records the SDK and whether the native macOS 27 checks ran. Only the verified Mac archive goes into draft releases. Native Mac qualification is a [separate manual workflow](.github/workflows/native-macos.yml) for a trusted Apple silicon runner. Its graphics steps use synthetic fixtures and require an active desktop session. Performance comparisons and long gameplay sessions are optional, separate tasks.
 
 ## Retired frontend resources
 

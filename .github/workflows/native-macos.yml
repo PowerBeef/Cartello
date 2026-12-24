@@ -48,6 +48,7 @@ jobs:
         if: inputs.graphics
         run: |
           python3 macOS/Tests/smoke.py
+          python3 macOS/Tests/qualification.py --only isolation --app target/Cartello.app
           python3 macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
           python3 macOS/Tests/qualification.py
           python3 macOS/Tests/qualification.py --only validation

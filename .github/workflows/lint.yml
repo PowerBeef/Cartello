@@ -1,4 +1,4 @@
-name: Rust-lint
+name: Portable checks
 
 on:
   push:
@@ -14,22 +14,20 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  lint-macos:
-    runs-on: macos-latest
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: clippy, rustfmt
-      - name: Check formatting and native feature combinations
-        run: |
-          test "$(uname -m)" = arm64
-          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
-          cargo fmt --all -- --check
-          cargo clippy --locked --lib --tests -- -D warnings
-          cargo clippy --locked --lib --tests --all-features -- -D warnings
+          components: rustfmt
+          cache: false
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Test accuracy tools, image comparisons and RDRAM tracking
+        run: python3 -B -m unittest discover -s macOS/Tests
