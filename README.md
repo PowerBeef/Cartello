@@ -1,22 +1,33 @@
 <p align="center">
-  <img src="data/icon/cartello_256x256.png" width="144" alt="Cartello cartridge">
+  <img src="data/icon/cartello_256x256.png" alt="" width="112" height="112">
 </p>
 
-# Cartello
+<h1 align="center">Cartello</h1>
 
-Cartello is an independent Nintendo 64 emulator for **Apple silicon Macs running macOS 27 or later**. Organize games in a SwiftUI library, play with the keyboard or up to four controllers, and pick up where you left off with save states.
+<p align="center">
+  A Nintendo 64 emulator for <strong>Apple silicon Macs running macOS 27 or later</strong>.
+</p>
 
-[Mac guide](macOS/README.md) · [Controls](macOS/README.md#controllers) · [Saves and migration](macOS/README.md#library-and-saves) · [Contributing](CONTRIBUTING.md) · [Report a problem](https://github.com/PowerBeef/Cartello/issues/new/choose)
+<p align="center">
+  <a href="#build-on-mac"><strong>Build from source</strong></a> &nbsp;·&nbsp;
+  <a href="macOS/README.md">Mac guide</a> &nbsp;·&nbsp;
+  <a href="#controllers">Controllers</a> &nbsp;·&nbsp;
+  <a href="macOS/README.md#library-and-saves">Saves</a> &nbsp;·&nbsp;
+  <a href="https://github.com/PowerBeef/Cartello/issues/new/choose">Report a bug</a>
+</p>
 
-## Play on Mac
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.webp">
+    <img src="docs/screenshots/library-light.webp" width="840" alt="Cartello’s SwiftUI library with a cartridge above the console slot and buttons to add games or a folder">
+  </picture>
+</p>
 
-If you already have `Cartello.app`, open it and press **⌘O** to play a game. Press **⌥⌘O** to add a folder to the library. Cartello references your files in place. It accepts Z64, V64, N64, BIN, ZIP and 7Z files. Games are supplied by the player.
-
-The public app bundles its graphics libraries. ParaLLEl-RDP runs through **Mesa KosmicKrisp** and Metal 4. There is no renderer setup or system Vulkan SDK requirement. MoltenVK is reserved for [internal comparisons](macOS/README.md#internal-comparison-build).
+Drag a folder into Cartello to browse your games, mark favorites and jump back into recently played titles. The library stays open while you play in a separate window. Use the keyboard or connect up to four controllers.
 
 ## Build on Mac
 
-Start with the [toolchain checklist](macOS/README.md#build). A recursive clone initializes the ARM compatibility library and the optional achievements client. The first build downloads graphics dependencies and compiles Mesa.
+Follow the [toolchain checklist](macOS/README.md#build) to set up Xcode 27, Rust, Python and the graphics build tools. Then run these commands in Terminal.
 
 ```sh
 git clone --recurse-submodules https://github.com/PowerBeef/Cartello.git
@@ -25,16 +36,64 @@ cd Cartello
 open target/Cartello.app
 ```
 
-If you have an existing checkout, follow the [update instructions](CONTRIBUTING.md#update-an-existing-checkout). The [Mac build guide](macOS/README.md#build) explains the public, comparison and profiling builds, Swift-only rebuilds, and [ZIP packaging](macOS/README.md#package-the-public-app).
+The first build downloads dependencies and compiles Mesa. Later builds reuse the graphics runtime. Already cloned Cartello? [Update your checkout](CONTRIBUTING.md#update-an-existing-checkout).
 
-## Supported configuration
+## Play your first game
 
-SwiftUI is the only frontend. The app uses GameController and Core Haptics for gamepads, with SDL handling the player window, keyboard, audio and overlays. Cargo builds the native library. Use `./macOS/build.sh` to produce the complete app.
+Bring your own game files. Cartello reads **Z64, V64, N64, BIN, ZIP and 7Z** files in place. Removing a library entry leaves the original file and its saves on disk.
 
-The public player runs locally. Netplay, RetroAchievements, Discord presence and the development USB bridge are excluded from it. [Developer services](macOS/README.md#optional-developer-services) are available in a separate internal build. The player still reads legacy cheat selections and Transfer Pak paths. The SwiftUI library has no editor for these settings.
+| Action | Shortcut |
+| --- | --- |
+| Open a game and play immediately | ⌘O |
+| Add games without launching them | ⇧⌘O |
+| Scan a folder and its subfolders | ⌥⌘O |
+| Pause or resume | ⌘P |
+| Choose one of ten save slots | ⌥0 through ⌥9 |
+| Save or load the selected slot | ⌘S or ⌘L |
+| Rewind after enabling it in **Settings → Gameplay** | ⌘R or F6 |
+| Toggle full screen | ⌥Return |
 
-## Project history and license
+[Keyboard and gamepad shortcuts](macOS/README.md#keyboard-and-shortcuts) · [Back up your saves](macOS/README.md#library-and-saves) · [Move from Gopher64 Metal](macOS/README.md#moving-from-gopher64-metal)
 
-Cartello is independently maintained at [PowerBeef/Cartello](https://github.com/PowerBeef/Cartello). It continues [Gopher64](https://github.com/gopher64/gopher64) from [revision 922368c](https://github.com/gopher64/gopher64/commit/922368c71c05f7df145b3168c6f6c071b99d8cd5) and preserves the original commit history and contributor credits.
+## Make the library yours
 
-Cartello retains the [GNU GPL v3 license](LICENSE). Parts of the emulator derive from [Mupen64Plus](https://github.com/mupen64plus/mupen64plus-core/blob/master/LICENSES) and [ares](https://github.com/ares-emulator/ares/blob/master/LICENSE). See [Third-party sources](THIRD_PARTY.md) for the graphics and platform dependencies.
+**Grid and list.** Choose **View → Library Item Size** or click the sliders beside the view switcher. **Automatic** adjusts covers, text and spacing as you resize the window. Choose **Small**, **Medium**, **Large** or **Extra Large** to save a preferred size for both views.
+
+**Cover art.** Cartello uses each game’s cartridge code and region to [find its front cover](macOS/README.md#game-covers) in [n64-tools](https://github.com/n64-tools/n64-flashcart-menu-metadata). Covers stay available offline. If there’s no match, you’ll see the Cartello cartridge. Right-click a game to **Change Cover…** or **Reset Cover**.
+
+**Privacy.** Automatic downloads are on by default. Each image request to GitHub can identify a game by its cartridge code. Your files, filenames and local paths stay on your Mac. For an offline library, turn off **Settings → Library → Download covers automatically** before importing games.
+
+## Controllers
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/controllers-dark.webp">
+    <img src="docs/screenshots/controllers-light.webp" width="840" alt="Cartello’s controller editor showing the four player tabs, an interactive N64 controller and the action and C button mappings">
+  </picture>
+</p>
+
+Press **⌘4** and choose a player. Click a button on the illustration, then press the input you want to assign. You can also edit a layout before connecting a gamepad. Changes apply to the next game.
+
+Cartello selects a layout using Apple’s GameController framework. The **Nintendo Switch Online N64 controller** has a one-to-one layout, including all four C buttons and the rear Z trigger. Xbox, PlayStation, Switch and 8BitDo layouts depend on the model and connection mode macOS reports.
+
+Editing an [automatic layout](macOS/README.md#automatic-controller-layouts) creates a [custom profile](macOS/README.md#controller-profiles), preserving the preset. You can adjust sensitivity, dead zones, axis inversion and rumble for each profile.
+
+## Graphics and compatibility
+
+The public app runs **ParaLLEl-RDP** through **Mesa KosmicKrisp** on **Metal 4**. The graphics runtime ships with the app, so you can play without installing a Vulkan SDK. MoltenVK is reserved for [internal comparisons](macOS/README.md#internal-comparison-build).
+
+The default is 2× internal resolution with vertical sync enabled. Use **Settings → Display** to change game rendering independently of library sizing. The first launch can take longer while shaders compile. [Troubleshoot startup and display issues](macOS/README.md#troubleshooting).
+
+The public player runs locally. Netplay, RetroAchievements, Discord presence and the USB development bridge are [internal features](macOS/README.md#optional-developer-services). The player still reads [legacy cheat selections and Transfer Pak paths](macOS/README.md#library-and-saves).
+
+## Help improve Cartello
+
+- **Found a bug?** [Open a report](https://github.com/PowerBeef/Cartello/issues/new/choose) with the game title, region, Mac model, macOS version and steps to reproduce. For rendering problems, include **Game → Copy Graphics Details**. Keep game files, saves and personal paths private.
+- **Investigating accuracy?** The [N64 hardware and software guide](docs/n64/README.md) connects console behavior to source code and tests. The [measurement guide](macOS/Development.md) explains how to reproduce accuracy checks and compare performance.
+- **Changing the code?** Start with the [source map and contribution guide](CONTRIBUTING.md), then run the [checks for your change](CONTRIBUTING.md#choose-checks-for-the-change).
+
+## History and license
+
+Cartello is an independent continuation of [Gopher64 at revision 922368c](https://github.com/gopher64/gopher64/commit/922368c71c05f7df145b3168c6f6c071b99d8cd5). It preserves the original history and contributor credits. Parts of the emulator derive from [Mupen64Plus](https://github.com/mupen64plus/mupen64plus-core/blob/master/LICENSES) and [ares](https://github.com/ares-emulator/ares/blob/master/LICENSE).
+
+Cartello is licensed under the [GNU GPL v3](LICENSE). See [third-party sources and credits](THIRD_PARTY.md) for the renderer, platform libraries, controller illustration and cover metadata.
