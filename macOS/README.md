@@ -1,25 +1,42 @@
 # Cartello on macOS 27+
 
+[Play](#run-and-play) · [Controllers](#controllers) · [Saves](#library-and-saves) · [Build](#build) · [Troubleshooting](#troubleshooting) · [Verify](#verify) · [Package](#package-the-public-app)
+
 ## Run and play
 
-Open `target/Cartello.app` on an Apple silicon Mac. Press **⌘O** to open and play one game or use **Add Games** and **Add Folder** to build a library. The app references the files in place. Removing an item from the library keeps the ROM and its saves on disk.
+Open **Cartello.app** on an Apple silicon Mac. If you built it locally, the public app is in `target/Cartello.app`. The library stays open while a separate player runs the game. Choose **Game → Show Game** in the library to return to the player.
 
-The library recognizes Z64, V64, N64 and BIN files by their cartridge headers. ZIP and 7Z contents are checked when you launch a game. For local cover art, put a JPEG, PNG or HEIC file beside the ROM with the same base name, such as `Demo.z64` and `Demo.jpg`.
+| In the library | Shortcut |
+| --- | --- |
+| Open and play a game | ⌘O |
+| Add games without launching them | ⇧⌘O |
+| Add a folder and its subfolders | ⌥⌘O |
+| Show All Games, Recently Played, Favorites or Controllers | ⌘1, ⌘2, ⌘3 or ⌘4 |
+| Open Settings | ⌘, |
 
-- **⌘1–4** switches between all games, recent games, favorites and controllers.
-- **⌘,** opens Settings. The default is 2× rendering with vertical sync. Adjust the resolution, CRT filter, scaling, volume, rewind or emulated CPU speed before launching.
-- **⌘P** pauses or resumes. **⌘S** saves and **⌘L** loads. Use **Option + 0–9** in the player to pick a save slot. Resume after a paused save or load to process it.
-- In the player, **⌘F** toggles fast forward, **⌘I** shows frame rate and **⌘W** stops play. **Option + Return** toggles full screen.
+You can also drag files or folders into the library. Cartello checks the cartridge header of Z64, V64, N64 and BIN files. It checks ZIP and 7Z contents at launch. For cover art, put a JPEG, PNG or HEIC image beside the game with the same base name, such as `Demo.z64` and `Demo.jpg`.
+
+Cartello remembers each file’s location. **Show in Finder** reveals the original. **Remove from Library** removes only the entry and leaves the game and its saves on disk.
+
+| In the player | Shortcut |
+| --- | --- |
+| Pause or resume | ⌘P |
+| Select a state slot | ⌥0 through ⌥9 |
+| Save or load the selected slot | ⌘S or ⌘L |
+| Rewind when enabled | ⌘R or F6 |
+| Toggle fast forward or the frame rate display | ⌘F or ⌘I |
+| Toggle full screen | ⌥Return |
+| Stop the game | ⌘W |
+
+Resume after requesting a save or load while paused so the player can process it. Settings apply on the next launch. The defaults are 2× internal resolution and vertical sync. Enable rewind in **Settings → Gameplay** before starting a game.
 
 ## Graphics
 
-**KosmicKrisp is the only graphics driver in the Mac app.** ParaLLEl-RDP runs through the bundled Vulkan loader and Mesa KosmicKrisp on Metal 4. You can launch any game without selecting a renderer or installing a Vulkan SDK.
+**KosmicKrisp is the only graphics driver in the public Mac app.** ParaLLEl-RDP runs through the bundled Vulkan loader and Mesa KosmicKrisp on Metal 4. No system Vulkan SDK or renderer selection is needed. If the bundled driver fails to initialize, Cartello reports the error and stops the player.
 
-Shader compilation can take extra time on first launch. The player reuses compatible pipelines from `~/Library/Caches/Cartello/kosmickrisp-pipelines.bin`. It uses smaller memory blocks and reuses video images. When possible, it imports aligned RDRAM directly. If the driver rejects the import, the same driver can use a copy instead.
+Shader compilation can take extra time on first launch. Cartello reuses compatible pipelines, allocates smaller memory blocks and reuses video images. Where possible it imports aligned RDRAM directly. If that import fails, KosmicKrisp can use a copy instead.
 
-**Game → Copy Graphics Details** copies the active driver, API version, memory path, cache status and last reported failure stage. It excludes game names and paths. If the bundled driver or manifest is invalid, the player reports the problem and stops. Reinstall the app to restore the graphics files. There is no automatic switch to another renderer.
-
-See the [Indiana Jones investigation and comparison results](KosmicKrisp-Retest.md) for measurements and limitations on the M6.
+In the library, **Game → Copy Graphics Details** copies the driver, API version, memory path, cache status and last failure stage when available. It omits game names and paths. See the [Indiana Jones investigation](KosmicKrisp-Retest.md) for previous measurements and their limits.
 
 ## Controllers
 
@@ -38,11 +55,53 @@ The first gamepad shares player one with the keyboard. Reserve player one for th
 | Start | Menu | Return |
 | Change Pak | Hold Options and press the button mapped to N64 B | Comma |
 
-Games generally start with a Controller Pak. Switch to the Rumble Pak in games that support it. The GameController Options button also acts as a modifier for save, load and fast forward with L, R and Z respectively.
+Games generally start with a Controller Pak. For games that support rumble, enable **Rumble on supported gamepads** before launching, then switch to the Rumble Pak. **Swap A and B** changes which face button supplies N64 B.
+
+On controllers with an Options button, hold it and press **L** to save, **R** to load, **Z** to toggle fast forward, or **Start** to stop the game. These names refer to the N64 inputs in the table.
+
+## Library and saves
+
+The public, internal and profiling apps share library and save data. Avoid running the same game in two builds at once. Quit the player before copying or restoring data.
+
+| Data | Default location |
+| --- | --- |
+| Game locations, favorites and play history | `~/Library/Application Support/Cartello/Library.json` |
+| In-game saves and Controller Paks | `~/Library/Application Support/Cartello/saves/` |
+| Emulator save states | `~/Library/Application Support/Cartello/states/` |
+| KosmicKrisp pipeline cache | `~/Library/Caches/Cartello/kosmickrisp-pipelines.bin` |
+
+To back up your progress, copy the **Cartello** folder in Application Support. Back up the games themselves separately. Each app variant keeps its own play settings in macOS preferences.
+
+### Moving from Gopher64 Metal
+
+On its first normal launch, Cartello looks in `~/Library/Application Support/` for `Gopher64 Metal/Library.json`, `gopher64/saves` and `gopher64/states`. It copies each item only if the corresponding Cartello destination is missing. It leaves the originals in place and skips existing directories without merging their contents. It also imports previous play settings if Cartello has none.
+
+The imported library still points to the original game locations. If you moved your games when renaming the checkout, use **Add Folder** on the new location, verify the new entries and remove the obsolete ones. A fresh Cartello checkout does not require the old project directory.
 
 ## Build
 
-Use an Apple silicon Mac with Xcode 27 selected, Rust 1.100.1, CMake, Ninja, pkg-config, Python 3.14+ as `python3`, `python3.14` and LLVM 23.1.x at `/opt/homebrew/opt/llvm`. Run these commands from the repository root.
+Use a [recursive checkout](../README.md#build-on-mac). Run all commands from the repository root in a native arm64 shell.
+
+| Requirement | How to check |
+| --- | --- |
+| Apple silicon and macOS 27 or later | `uname -m` should show `arm64`. Check `sw_vers -productVersion`. |
+| Xcode 27 with its macOS SDK selected | `xcodebuild -version` and `xcrun --sdk macosx --show-sdk-version` |
+| Rust and Cargo | `rustc --version` should match [rust-toolchain.toml](../rust-toolchain.toml). The current pin is 1.100.1. |
+| Python 3.14+ and the 3.14 interpreter for Mesa | `python3 --version` and `python3.14 --version` |
+| LLVM 23.1.x | `/opt/homebrew/opt/llvm/bin/llvm-config --version` |
+| CMake, Ninja and pkg-config | `cmake --version`, `ninja --version` and `pkg-config --version` |
+
+With Xcode and Rust installed, the [release workflow](../.github/workflows/build.yml) uses Homebrew for the remaining build tools. If you already have them, skip installation. Verify that the LLVM version matches the lock before compiling Mesa.
+
+```sh
+brew install cmake ninja pkgconf python@3.14 llvm
+export PATH="$(brew --prefix python@3.14)/libexec/bin:$PATH"
+python3 --version
+python3.14 --version
+/opt/homebrew/opt/llvm/bin/llvm-config --version
+```
+
+The [preparation script](Dependencies/prepare.py) checks the LLVM version against [Vulkan.lock.json](Dependencies/Vulkan.lock.json). The first build needs network access to fetch Rust and graphics dependencies and compiles Mesa locally. Later builds reuse `target/vulkan/runtime`.
 
 ```sh
 git submodule update --init --recursive
@@ -50,9 +109,15 @@ git submodule update --init --recursive
 open target/Cartello.app
 ```
 
-The first build downloads the [pinned inputs](Dependencies/Vulkan.lock.json) and compiles Mesa locally. Subsequent builds reuse `target/vulkan/runtime`. After updating the lock or preparation script, run `python3 macOS/Dependencies/prepare.py` first.
+| Variant | Full build | Output | Graphics |
+| --- | --- | --- | --- |
+| Public | `./macOS/build.sh` | `target/Cartello.app` | KosmicKrisp |
+| Internal comparison | `./macOS/build.sh internal` | `target/internal/Cartello.app` | KosmicKrisp and the MoltenVK reference |
+| Profiling | `./macOS/build.sh profile` | `target/profile/Cartello.app` | Both drivers with profiling hooks |
 
-The script uses Apple’s compiler and linker, targets the M1 instruction set and keeps Cargo output in a per-checkout temporary directory to accommodate paths with spaces. It embeds the Rust core, builds both Swift executables and signs the app ad hoc for local use. For Swift-only changes use `./macOS/build.sh swift`. This checks the core source and binary hashes, build variant, bridge header and runtime metadata. Run a full build if any check fails.
+The script compiles the Rust core and both Swift executables and signs the bundle ad hoc for local use. Cargo intermediates live under the system temporary directory so the checkout path can contain spaces.
+
+For Swift-only edits, append `swift` to the matching command, for example `./macOS/build.sh swift`. The script verifies the existing app’s core, bridge header, variant and graphics runtime. After a native core or bridge change, run the full build. After a change to the graphics lock or preparation script, first run `python3 macOS/Dependencies/prepare.py`.
 
 ### Internal comparison build
 
@@ -67,52 +132,93 @@ The internal app starts with KosmicKrisp. In **Settings → Internal comparison*
 
 Use `./macOS/build.sh internal swift` to rebuild just the internal Swift code. The public build and archive require no MoltenVK installation. The separate instrumented build is described under [Profile gameplay locally](#profile-gameplay-locally).
 
-### Library and saves
+## Troubleshooting
 
-The SwiftUI library launches a separate player so the SDL Cocoa event loop can run on its own main thread. The player passes controller input and commands to the Rust core through [Core.h](Player/Core.h).
+| Symptom | What to do |
+| --- | --- |
+| A game disappeared after moving folders | Add the new location with **⌥⌘O**. Check the file with **Show in Finder** before removing obsolete library entries. |
+| A second controller is connected but cannot join | Open **Controllers** with **⌘4**, inspect its port and raise **Minimum players** before relaunching the game. |
+| Startup reports a missing or invalid graphics driver | Keep the whole app bundle together. Reinstall the app or make a full public build. Copy **Game → Copy Graphics Details** from the library if enabled. |
+| A Swift-only build refuses a stale or mismatched core | Run the full build for the same variant. Check that both submodules are initialized. |
+| Xcode names an old module cache path after moving the checkout | Quit any build in progress. Move `target/Modules` aside and rebuild using the commands below. |
+| A build refuses to replace an app containing `portable_data` | Quit the player and back up that directory outside the bundle before replacing the app. |
 
-The builds share game and save data. Library metadata lives in `~/Library/Application Support/Cartello/Library.json`. The core stores saves and states under `~/Library/Application Support/Cartello/`. On first launch the Mac app copies the Gopher64 Metal library, saves and states into missing locations and imports the old play settings when available. The original files stay in place. Avoid running the same game in two instances at once. The native app stores its preferences separately and applies them for each session. The cross-platform frontend remains available for netplay, cheat editing, Transfer Pak setup and RetroAchievements account management.
+For a stale Xcode module cache, run these commands from the new checkout. The first command preserves the old cache under a timestamped name. Run it only if `target/Modules` exists.
+
+```sh
+mv target/Modules "target/Modules.previous-$(date +%Y%m%d-%H%M%S)"
+./macOS/build.sh
+```
 
 ## Verify
 
+### Local checks
+
+A signature check and a bundle audit inspect the existing public build without starting the player.
+
 ```sh
-./macOS/build.sh test
-./macOS/build.sh benchmark
-python3 macOS/Tests/smoke.py
+codesign --verify --deep --strict target/Cartello.app
+python3 -B macOS/Dependencies/package.py audit target/Cartello.app/Contents user
 ```
 
-The tests compare the inline NEON operations with the original C implementation and exercise ROM conversion, GameController snapshots, port assignment and library persistence. The benchmark compares one multiply-and-pack kernel over seven runs. Its timing excludes the rest of the emulator.
+For unit checks, run `./macOS/build.sh test`. It builds and runs the Rust library tests and the Swift harness. The optional `./macOS/build.sh benchmark` measures one vector kernel over seven runs. It does not measure game speed.
 
-The smoke test requires a graphical Mac session, Python 3.14+ with Zstandard support, a built app and the matching test executable. It runs an original MIPS colour ramp and an RDP fill, checks all 76,800 pixels in saved memory, waits for a state load and stops while paused. The extended suite checks recovery, file isolation, cross-driver state restoration, copy and import, PAL interlace and output at 1× through 8×. It creates temporary data directories and may briefly open several player windows.
+### Graphical checks
+
+The smoke test needs an active graphical session, Python 3.14+ with Zstandard support, a built app and its matching test executable. It runs synthetic MIPS and RDP fixtures, checks all 76,800 pixels in saved memory, loads a state and stops while paused. Run each block separately as needed.
+
+```sh
+./macOS/build.sh
+./macOS/build.sh test
+python3 -B macOS/Tests/smoke.py
+```
+
+The internal suite checks driver isolation, state transfer, memory paths and output scaling using disposable data directories. These checks open player windows.
 
 ```sh
 ./macOS/build.sh internal
 ./macOS/build.sh internal test
 python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
 python3 -B macOS/Tests/qualification.py
-# These two checks additionally need spirv-tools and vulkan-validationlayers.
+```
+
+Shader and Vulkan validation additionally need `spirv-tools` and `vulkan-validationlayers`.
+
+```sh
 python3 macOS/Dependencies/shaders.py --validate
 python3 -B macOS/Tests/qualification.py --only validation
 ```
 
-The [comparison tool](Tests/graphics.py) uses a synthetic test by default. Add `--roms roms` to use your own uncompressed cartridges locally. The optional `--cases` list refers to one-based positions in filename order. The console shows filenames. JSONL records use case numbers and frame hashes. Choose a new output path for each run. A short capture can end during a game's black startup sequence.
+### Compare renderers
+
+The [comparison tool](Tests/graphics.py) uses the internal app and a synthetic fixture by default. Add `--roms roms` to use your own uncompressed cartridges locally. The optional `--cases` list refers to one-based positions in filename order. The console shows filenames. JSONL records use case numbers and frame hashes. Choose a new output path for each run. A short capture can end during a game's black startup sequence.
 
 ```sh
 python3 -B macOS/Tests/graphics.py --fields 180 --output target/synthetic.jsonl
 python3 -B macOS/Tests/compare.py target/synthetic.jsonl
+```
+
+For a separate, optional run with your own games, keep the source directory and the results local.
+
+```sh
 python3 -B macOS/Tests/graphics.py --roms roms --fields 1500 --uncapped --output target/local.jsonl
 python3 -B macOS/Tests/compare.py target/local.jsonl
 ```
 
 For pacing, use `--timing` to disable synchronous GPU readback. Specify `--warmup` and `--fields` in VI fields, `--iterations` for alternating launch order, and `--fresh-cache` to start each run with an empty app cache. System caches remain untouched. The timing reports measure emulated fields and host intervals. They do not measure GPU execution time.
 
-### Package the public app
+## Package the public app
 
-Run `python3 -B macOS/Dependencies/archive.py` after a full public build. It checks the bundle, extracts and verifies the ZIP, then writes `target/Cartello-macOS-arm64.zip` and a JSON file with its SHA-256 and build details. The packager accepts only the public app. It rejects additional drivers, internal builds and personal game data. Local builds use ad hoc signatures.
+```sh
+./macOS/build.sh
+python3 -B macOS/Dependencies/archive.py
+```
 
-The tag release workflow uses the same public build and archive checks with Developer ID signing and notarization. It defaults to `macos-latest`. Set the repository variable `MACOS_RELEASE_RUNNER` if a different Apple silicon runner is needed for the macOS 27 SDK and LLVM 23.1.x. The separate manual qualification workflow builds both variants and uploads build information and synthetic results. Keep personal ROMs, saves and local logs out of commits and CI.
+The packager checks the public app, creates the ZIP, extracts it at another path and verifies its signature and dependencies. It writes `target/Cartello-macOS-arm64.zip` and `target/Cartello-macOS-arm64.json` with the archive SHA-256 and build details. Only the public variant can be packaged. Local builds are ad hoc signed and do not go through notarization.
 
-### Profile gameplay locally
+The [tag release workflow](../.github/workflows/build.yml) uses Developer ID signing and notarization. It defaults to `macos-latest`. Set the repository variable `MACOS_RELEASE_RUNNER` if a different Apple silicon runner is needed for the macOS 27 SDK and LLVM 23.1.x. The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
+
+## Profile gameplay locally
 
 The [gameplay report](KosmicKrisp-Gameplay.md) covers controller replays, memory accounting and renderer tradeoffs. Build a separate instrumented player under `target/profile`. Start with the synthetic RDP fill to check that both drivers restore the same state and render matching samples.
 

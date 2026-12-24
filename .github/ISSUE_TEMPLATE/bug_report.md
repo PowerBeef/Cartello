@@ -1,33 +1,33 @@
 ---
 name: Bug report
-about: Bugs only! No feature requests
+about: Report a reproducible Cartello problem
 title: ''
 labels: ''
 assignees: ''
 type: Bug
-
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+## What happened?
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+Describe the expected behavior and what you saw instead. Include the last version that worked if known.
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+## How to reproduce
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+1. Start Cartello and describe the settings you changed.
+2. List the shortest sequence that reaches the problem.
+3. Note whether it happens every time or intermittently.
 
-**Device (please complete the following information):**
- - OS: [e.g. Windows 11]
- - CPU: [e.g. Intel i7-1365U]
- - GPU: [e.g. Nvidia 5060 Ti]
+For a game-specific issue, include the title, region, revision if known, and the point in the game. Say whether you started from a fresh boot or loaded a state.
 
-**Additional context**
-Add any other context about the problem here.
+## Environment
+
+- Cartello version or commit
+- Platform, OS version, CPU or Apple chip, GPU and memory
+- Build type (public Mac, internal comparison, profiling or portable)
+- Controller model and connection type, if relevant
+
+## Graphics and diagnostics
+
+For a Mac graphics issue, include the resolution, VSync setting and output of **Game → Copy Graphics Details** in the library window when available. For a crash, include the relevant error or short stack trace.
+
+Remove personal paths and account details. Please keep ROMs, save files, save states and credentials out of public reports.
