@@ -26,10 +26,7 @@ enum LibraryItemSize: String, CaseIterable {
     case .large: return smallest + range * 0.60
     case .extraLarge: return largest
     case .automatic:
-      // Measure the actual pane in macOS points. Keep short ultrawide windows
-      // from inheriting the scale of a full-height desktop.
-      let span = min(viewport.width, viewport.height * 1.6)
-      return min(1.45, max(smallest, (max(0, span) / 800).squareRoot()))
+      return ViewportScale.automatic(in: viewport)
     }
   }
 }
@@ -68,7 +65,7 @@ struct LibraryLayout {
   }
 
   // Text and hit targets need a narrower range than the artwork.
-  var textScale: CGFloat { max(0.92, 1 + (scale - 1) * 0.55) }
+  var textScale: CGFloat { ViewportScale.text(for: scale) }
   var thumbnailWidth: CGFloat { (80 * scale).rounded() }
   var rowGap: CGFloat { list ? gap : 24 * scale }
 }

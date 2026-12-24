@@ -152,18 +152,19 @@ impl SavestateData {
     }
 }
 
-pub fn process_savestates(device: &mut device::Device) {
-    // Disk states predate non-sequential delay slots. Leave a manual save
-    // pending until a field boundary where PC - 4 reconstructs any branch
-    // origin. In-memory rewind clones the complete pipeline directly.
-    if device.ui.savestate.save_state
-        && device::cpu::in_delay_slot(device)
-        && device
+// Disk states predate non-sequential delay slots. PC - 4 must reconstruct
+// the branch origin. Rewind clones the entire pipeline directly.
+pub fn can_save(device: &device::Device) -> bool {
+    !device::cpu::in_delay_slot(device)
+        || device
             .cpu
             .branch_state
             .origin
-            .is_some_and(|pc| pc.wrapping_add(4) != device.cpu.pc)
-    {
+            .is_none_or(|pc| pc.wrapping_add(4) == device.cpu.pc)
+}
+
+pub fn process_savestates(device: &mut device::Device) {
+    if device.ui.savestate.save_state && !can_save(device) {
         return;
     }
 
@@ -188,6 +189,23 @@ pub fn process_savestates(device: &mut device::Device) {
 }
 
 pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame: Option<i32>) {
+    capture_state(device, rewind, rewind_frame, None);
+}
+
+// The menu stays open until the serial writer reports this exact request.
+// Keep ordinary saves asynchronous and share the same atomic replacement path.
+pub fn save_paused(device: &mut device::Device) -> bool {
+    let (send, receive) = std::sync::mpsc::channel();
+    capture_state(device, false, None, Some(send));
+    receive.recv().unwrap_or(false)
+}
+
+fn capture_state(
+    device: &mut device::Device,
+    rewind: bool,
+    rewind_frame: Option<i32>,
+    completion: Option<std::sync::mpsc::Sender<bool>>,
+) {
     ui::video::idle();
 
     // Rewind snapshots reuse the buffers of the pool entry they replace or evict.
@@ -226,7 +244,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
     let save_path = device.ui.storage.paths.savestate_file_path.clone();
     let save_state_slot = device.ui.storage.save_state_slot;
 
-    device.ui.storage.writer.enqueue(move || {
+    device.ui.storage.writer.enqueue(move |pending| {
         let compressed_file = if let Ok(device_data) = postcard::to_stdvec(&state.device)
             && let Ok(saves_data) = postcard::to_stdvec(&state.saves)
             && let Ok(compressed_file) = ui::storage::compress_file(&[
@@ -240,18 +258,16 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
             None
         };
         let error = if let Some(compressed_file) = compressed_file {
-            if let Err(e) = std::fs::write(save_path, compressed_file) {
-                eprintln!("Error writing savestate: {}", e);
-                true
-            } else {
-                false
-            }
+            !pending.save(save_path, compressed_file)
         } else {
+            println!("CARTELLO_V1 SAVE failed");
             eprintln!("Error compressing savestate");
             true
         };
 
-        if error {
+        if let Some(completion) = completion {
+            let _ = completion.send(!error);
+        } else if error {
             ui::video::onscreen_message(
                 &format!("Failed to create savestate in slot {}", save_state_slot),
                 ui::video::MESSAGE_LENGTH_MESSAGE_SHORT,
@@ -265,18 +281,25 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
     });
 }
 
-pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: Option<i32>) {
+pub fn load_savestate(
+    device: &mut device::Device,
+    rewind: bool,
+    rewind_frame: Option<i32>,
+) -> bool {
     if crate::hardcore_enabled() {
         ui::video::onscreen_message(
             "Cannot load savestate in RA hardcore mode",
             ui::video::MESSAGE_LENGTH_MESSAGE_SHORT,
         );
-        return;
+        return false;
     }
 
-    if !rewind {
-        // A load can immediately follow a save to the same slot.
-        device.ui.storage.writer.finish();
+    // Avoid loading stale data when an immediate save failed.
+    if !rewind && !device.ui.storage.writer.finish() {
+        if device.ui.apple.is_some() {
+            println!("CARTELLO_V1 LOAD failed");
+        }
+        return false;
     }
     let rollback = rewind && rewind_frame.is_some();
     let loaded = if rewind && let Some(rewind_frame) = rewind_frame {
@@ -297,10 +320,13 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
                 .rewind_pool
                 .pop_last()
                 .map(|(_key, state)| state)
-        } else if let Ok(savestate) = std::fs::read(&device.ui.storage.paths.savestate_file_path)
+        } else if let Ok(savestate) =
+            std::fs::File::open(&device.ui.storage.paths.savestate_file_path)
+                .and_then(|file| device::bounded_read(file, 512 * 1024 * 1024))
             && let Ok(device_data) = ui::storage::decompress_file(&savestate, "device")
             && let Ok(saves_data) = ui::storage::decompress_file(&savestate, "saves")
             && let Ok(rdp_state) = ui::storage::decompress_file(&savestate, "rdp_state")
+            && rdp_state.len() >= ui::video::state_size()
             && let Ok(ra_state) = ui::storage::decompress_file(&savestate, "ra_state")
             && let Ok(state) = postcard::from_bytes::<Box<device::Device>>(&device_data)
             && let Ok(saves) = postcard::from_bytes(&saves_data)
@@ -357,6 +383,7 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
         };
         ui::video::onscreen_message(&message, length);
     }
+    loaded
 }
 
 /// Restore emulator state from `state`. The ROMs are not part of the savestate and are kept.

@@ -20,7 +20,7 @@ Cartello remembers each file’s location. **Show in Finder** reveals the origin
 
 | In the player | Shortcut |
 | --- | --- |
-| Pause or resume | ⌘P |
+| Pause menu or resume | Esc or ⌘P |
 | Select a state slot | ⌥0 through ⌥9 |
 | Save or load the selected slot | ⌘S or ⌘L |
 | Rewind when enabled | ⌘R or F6 |
@@ -28,7 +28,31 @@ Cartello remembers each file’s location. **Show in Finder** reveals the origin
 | Toggle full screen | ⌥Return |
 | Stop the game | ⌘W |
 
-Resume after requesting a save or load while paused so the player can process it. Settings apply on the next launch. The defaults are 2× internal resolution and vertical sync. Enable rewind in **Settings → Gameplay** before starting a game.
+**Settings → Display → Start games in full screen** is on by default. Cartello keeps your saved choice. Press **⌥Return** to change modes for the current game only. In full screen, the pointer hides after three seconds without movement during play. Moving the mouse or opening the pause menu brings it back.
+
+## Pause menu
+
+Press **Esc** or tap the **Shortcut Button** to pause the game. The default is usually Select, View, Minus or the Options input reported by macOS. On the Switch Online N64 controller it’s ZR. See [automatic layouts](#automatic-controller-layouts) or change it under **Controllers → Buttons → Shortcuts**. Hold the button with another control to use the [existing shortcuts](#keyboard-and-shortcuts).
+
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Move between items | D-pad or stick | ↑ or ↓ |
+| Change slot, adjust volume or choose a side | Left or right, L or R | ← or → |
+| Choose | Mapped N64 A | Return or Space |
+| Go back, or resume from the main menu | Mapped N64 B | Esc |
+| Resume from any page | Tap the Shortcut Button | ⌘P |
+
+The menu follows the game window’s size in macOS points, including when you move between displays or change display scaling. Short, wide windows put the title and hints beside the actions. Narrow windows stack buttons as needed. If a page needs to scroll, it follows your keyboard or controller selection. Changing the game’s rendering resolution leaves the menu size unchanged.
+
+You can also click the controls. The menu opens on **Resume**. Confirmations open on **Cancel**.
+
+- **Save State** writes the paused game to the selected slot (0–9). The slot shows its last save time. The menu asks before replacing an existing state.
+- **Load State** is available for occupied slots. Confirm to load and resume. Keep playing from the current state if a load fails.
+- **Take Screenshot** saves the game image as a PNG at the selected aspect ratio, without the menu, desktop, FPS counter or CRT filter. Choose **Game → Show Screenshots** in either window to open the folder in Finder.
+- **Quick Settings** changes volume, frame rate display, fast forward and controller rumble for this session. Controller mappings and Rumble Pak requirements still apply. For future launches, use the library’s Settings window.
+- **Return to Library** asks before closing the game. Save first if you want to keep your exact position. The player finishes pending writes before closing.
+
+Enable rewind in **Settings → Gameplay** before starting a game.
 
 ## Game covers
 
@@ -38,7 +62,7 @@ Cartello checks for an exact regional front first, then a shared front in the sa
 
 **Right-click a game → Change Cover…** to choose a PNG, JPEG, HEIC, WebP or TIFF image. Your choice takes priority and stays with the game’s file location. **Reset Cover** removes only the custom thumbnail and restores the automatic cover or cartridge. The original image stays untouched.
 
-**Settings → Library → Download covers automatically** is on by default. Cartello requests individual static PNG files on GitHub by cartridge code, which can reveal the game being requested. Your ROMs, filenames and local paths stay on this Mac. Downloads need no account or API key and pause in Low Data Mode. The library clears obsolete cover caches on upgrade and keeps newly downloaded thumbnails available offline.
+**Settings → Library → Download covers automatically** is off by default. Once enabled, Cartello requests individual static PNG files on GitHub by cartridge code, which can reveal the game being requested. Your ROMs, filenames and local paths stay on this Mac. Downloads need no account or API key and pause in Low Data Mode. The library clears obsolete cover caches on upgrade and keeps newly downloaded thumbnails available offline.
 
 ## Window size and display scaling
 
@@ -115,11 +139,12 @@ Hold the **Shortcut Button** shown under **Buttons → Shortcuts** and press **L
 
 ## Library and saves
 
-The public, internal and profiling apps share library and save data. Avoid running the same game in two builds at once. Quit the player before copying or restoring data.
+A distribution-signed app stores files in its sandbox. For the table below, replace the leading `~` with `~/Library/Containers/io.github.powerbeef.cartello/Data` for that build. Finder may display the container as Cartello. Unsandboxed local builds share the standard folders listed below. Avoid running the same game in two builds at once. Quit the player before copying or restoring data.
 
 | Data | Default location |
 | --- | --- |
 | Game locations, favorites and play history | `~/Library/Application Support/Cartello/Library.json` |
+| Read-only file and folder bookmarks | `~/Library/Application Support/Cartello/Library.access.json` |
 | Custom cover thumbnails | `~/Library/Application Support/Cartello/Covers/` |
 | Downloaded n64-tools thumbnails | `~/Library/Caches/Cartello/Covers/` |
 | In-game saves and Controller Paks | `~/Library/Application Support/Cartello/saves/` |
@@ -130,11 +155,19 @@ To back up your progress, copy the **Cartello** folder in Application Support. B
 
 Cartello reads existing `config.json` Transfer Pak paths and `cheats.json` selections without rewriting either file. Sessions with no selected cheats skip the bundled cheat catalog. Cartridge writes and state snapshots complete in order before the player closes. State files retain the `device`, `saves`, `rdp_state` and `ra_state` members. An offline session carries existing achievement bytes through saves and rewind without advancing progress.
 
+If an import is canceled, the unfinished scan adds nothing. Each selected game or folder gets a local bookmark. A separate, temporary grant goes to the player over its private input pipe. **Locate Game** renews access to a single entry and keeps the old manual thumbnail as a backup. Adding the original folder again can reauthorize several games at once. Bookmarks are private and machine-specific. Leave them out of support reports.
+
+For cleanup, quit the app and remove only the downloaded thumbnail folder listed above. This keeps manual choices and saves. To keep the cache empty, turn off automatic downloads first.
+
+Cartello accepts games from 4 KiB to 256 MiB. ZIP and 7Z inputs are capped at 512 MiB and 4,096 members. Use an unencrypted archive with one game. The first supported file wins, even if its header is invalid. The library checks the boot header. The player checks the actual expanded length and supported byte order. State archives are limited to 512 MiB and 16 members. Expanded device, saves, graphics and achievement data are limited to 384, 256, 64 and 64 MiB respectively. Only load trusted states.
+
 ### Moving from Gopher64 Metal
 
-On its first normal launch, Cartello looks in `~/Library/Application Support/` for `Gopher64 Metal/Library.json`, `gopher64/saves` and `gopher64/states`. It copies each item only if the corresponding Cartello destination is missing. It leaves the originals in place and skips existing directories without merging their contents. It also imports previous play settings if Cartello has none.
+For a sandboxed upgrade, first quit the previous app. Use **File → Import Previous Data**. In the folder picker use **⇧⌘G** to navigate to `~/Library/Application Support`. Select the old `Cartello` folder, or repeat with `Gopher64 Metal` for the library and `gopher64` for game data. This copies missing save files, states and custom thumbnails and adds missing games. It skips symbolic links, keeps existing entries and does not copy access tokens, preferences or transfer-device configuration. Import again after fixing permissions if necessary.
 
-The imported library still points to the original game locations. If you moved your games when renaming the checkout, use **Add Folder** on the new location, verify the new entries and remove the obsolete ones. A fresh Cartello checkout does not require the old project directory.
+On its first normal launch, when it has access, Cartello looks in `~/Library/Application Support/` for `Gopher64 Metal/Library.json`, `gopher64/saves` and `gopher64/states`. It copies each item only if the corresponding Cartello destination is missing. It leaves the originals in place and skips existing directories without merging their contents. It also imports previous play settings if Cartello has none.
+
+The imported library still points to the original game locations. If you moved your games when renaming the checkout, use **Locate Game** on the existing entry to keep its metadata. A fresh Cartello checkout does not require the old project directory.
 
 ## Build
 
@@ -210,7 +243,9 @@ This replaces the local comparison app with a service-enabled variant in the sam
 
 | Symptom | What to do |
 | --- | --- |
-| A game disappeared after moving folders | Add the new location with **⌥⌘O**. Check the file with **Show in Finder** before removing obsolete library entries. |
+| A game disappeared after moving folders | Reconnect its disk, then select **Locate Game** on the existing entry. |
+| A save is pending | Keep the player open. Check permissions and free space, then choose **Game → Retry Failed Saves**. A failure leaves the previous file intact. Closing with failed saves can lose new progress. |
+| Existing saves cannot be read | Quit Cartello and back up the data directory before fixing permissions or restoring a known-good file. |
 | A second controller is connected but cannot join | Open **Controllers** with **⌘4**, inspect its port and raise **Minimum players** before relaunching the game. |
 | Startup reports a missing or invalid graphics driver | Keep the whole app bundle together. Reinstall the app or make a full public build. Copy **Game → Copy Graphics Details** from the library if enabled. |
 | A Swift-only build refuses a stale or mismatched core | Run the full build for the same variant. Initialize sse2neon, plus rcheevos for developer services. |
@@ -239,9 +274,17 @@ python3 -B macOS/Dependencies/package.py audit target/Cartello.app/Contents user
 
 For unit checks, run `./macOS/build.sh test`. It builds and runs the Rust library tests and the Swift harness. The optional `./macOS/build.sh benchmark` measures one vector kernel over seven runs. It does not measure game speed.
 
+For the sandbox and release-specific checks, first build the public app. Use a logged-in desktop for the sandbox relaunch and rename tests.
+
+```sh
+python3 -B macOS/Tests/invalid_inputs.py
+python3 -B macOS/Tests/sandbox_access.py
+python3 -B macOS/Dependencies/release.py check
+```
+
 ### Graphical checks
 
-The smoke test needs an active graphical session, Python 3.14+ with Zstandard support, a built app and its matching test executable. It runs synthetic MIPS and RDP fixtures, checks all 76,800 pixels in saved memory, loads a state and stops while paused. Run each block separately as needed.
+The smoke test needs an active graphical session, Python 3.14+ with Zstandard support, a built app and its matching test executable. It runs synthetic MIPS and RDP fixtures, checks all 76,800 pixels in saved memory, loads a state, verifies a paused PNG and a second save slot, then stops while paused. Run each block separately as needed.
 
 ```sh
 ./macOS/build.sh
@@ -298,9 +341,9 @@ For pacing, use `--timing` to disable synchronous GPU readback. Specify `--warmu
 python3 -B macOS/Dependencies/archive.py
 ```
 
-The packager checks the public app, creates the ZIP, extracts it at another path and verifies its signature and dependencies. It writes `target/Cartello-macOS-arm64.zip` and `target/Cartello-macOS-arm64.json` with the archive SHA-256 and build details. Only the public variant can be packaged. Local builds are ad hoc signed and do not go through notarization.
+The packager checks the public app, creates the ZIP, extracts it at another path and verifies its signature and dependencies. It writes `target/Cartello-macOS-arm64.zip` and `target/Cartello-macOS-arm64.json` with the archive SHA-256 and build details. A matching `.zip.sha256` file can be checked with `shasum -a 256 -c` from the target directory. The public and profiling builds retain matching dSYMs outside the app. Only the public variant can be packaged. Local builds are ad hoc signed and do not go through notarization.
 
-The [tag release workflow](../.github/workflows/build.yml) uses Developer ID signing and notarization. It defaults to `macos-latest`. Set the repository variable `MACOS_RELEASE_RUNNER` if a different Apple silicon runner is needed for the macOS 27 SDK and LLVM 23.1.x. The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
+The [tag release workflow](../.github/workflows/build.yml) uses Developer ID signing and notarization. It requires a dedicated `MACOS_RELEASE_RUNNER` and the protected release environment described in the [release checklist](Release.md). The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
 
 ## Profile gameplay locally
 

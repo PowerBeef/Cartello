@@ -31,6 +31,10 @@ Add `--output target/lab/before.json` on a reference run to retain the failure I
 
 The base suite exposed stores to the read-only PIF boot ROM, partial and doubleword MI repeat writes and cached kernel physical addressing. The fixes preserve the serialized register and memory layout. See [save transfer and driver tests](README.md#graphical-checks) for the separate release checks.
 
+### Checkpoint comparisons
+
+After loading a state, the player draws a 500 ms notice using a wall-clock timer. Fast-forward can move the notice across different fields. For checkpoint-based exact image comparisons, run both sides at normal speed with the same settings, allow at least 90 fields after startup and compare aligned VI and final samples. Investigate discrepancies at each stage. Keep the original failed result. Use a separate replay without readback for timing.
+
 ### Comparing a replay with console video
 
 Use [hardware_reference.py](Tests/hardware_reference.py) on private, aligned captures. It requires a freshly built profile app, a big-endian cartridge and one little-endian 32-bit Cartello controller word per field. It cold boots with empty saves at 1× on KosmicKrisp. It measures VI output before presentation. All data stays local.

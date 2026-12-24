@@ -23,20 +23,20 @@ env:
 jobs:
   build-macos:
     # Never send pull requests to the manual graphics qualification runner.
-    runs-on: ${{ github.ref_type == 'tag' && vars.MACOS_RELEASE_RUNNER || 'macos-latest' }}
+    if: github.ref_type != 'tag'
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           target: aarch64-apple-darwin
           components: clippy
-          cache: ${{ github.ref_type != 'tag' }}
+          cache: true
       - name: Check the Apple silicon core and Swift sources
-        if: github.ref_type != 'tag'
         run: |
           test "$(uname -m)" = arm64
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
@@ -48,7 +48,7 @@ jobs:
           unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
           cargo build --locked --lib
           cargo tree --locked --edges normal,build --prefix none > "$RUNNER_TEMP/public-dependencies"
-          if grep -E '^(slint|clap|winresource|mimalloc|ggrs|matchbox_socket|reqwest|discord-rich-presence|tokio) v' "$RUNNER_TEMP/public-dependencies"; then
+          if grep -E '^(heapless|chrono|slint|clap|winresource|mimalloc|ggrs|matchbox_socket|reqwest|discord-rich-presence|tokio) v' "$RUNNER_TEMP/public-dependencies"; then
             echo "Unexpected dependency in the public core"
             exit 1
           fi
@@ -69,80 +69,74 @@ jobs:
             echo "Swift syntax only. Native qualification is still required." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Lint default and all-feature builds on the same Mac
-        if: github.ref_type != 'tag'
         run: |
           unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
           cargo clippy --locked --lib --tests -- -D warnings
           cargo clippy --locked --lib --tests --all-features -- -D warnings
-      - name: Build the KosmicKrisp-only app
-        if: github.ref_type == 'tag'
+
+  release:
+    name: Qualify and notarize the public app
+    if: github.ref_type == 'tag'
+    # Restrict this environment to reviewed v* tags on a dedicated release Mac.
+    environment: release
+    runs-on: ${{ vars.MACOS_RELEASE_RUNNER || 'macos-latest' }}
+    timeout-minutes: 180
+    steps:
+      - name: Require a configured release Mac
+        env:
+          RUNNER_LABEL: ${{ vars.MACOS_RELEASE_RUNNER }}
         run: |
-          sdk=$(xcrun --sdk macosx --show-sdk-version)
-          [[ $(uname -m) == arm64 && ${sdk%%.*} -ge 27 ]] || {
-            echo "Set MACOS_RELEASE_RUNNER to an Apple silicon runner with Xcode 27 or later."
-            exit 1
-          }
-          brew install cmake ninja pkgconf python@3.14 llvm
-          python_prefix="$(brew --prefix python@3.14)"
-          export PATH="$python_prefix/libexec/bin:$PATH"
-          echo "$python_prefix/libexec/bin" >> "$GITHUB_PATH"
-          ./macOS/build.sh
-      - name: Import Codesign Certs
-        if: github.ref_type == 'tag'
-        uses: apple-actions/import-codesign-certs@v7
+          test -n "$RUNNER_LABEL" || { echo "Configure MACOS_RELEASE_RUNNER first."; exit 1; }
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" -ge 27
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 27
+          echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          p12-file-base64: ${{ secrets.APPLE_CERTIFICATES_FILE_BASE64 }}
-          p12-password: ${{ secrets.APPLE_CERTIFICATES_PASSWORD }}
-      - name: Sign and notarize the public app
-        if: github.ref_type == 'tag'
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tagged source, native builds, sandbox, saves and public archive
+        env:
+          PREVIOUS_APP: ${{ vars.CARTELLO_PREVIOUS_APP }}
+        run: |
+          python3 -B macOS/Dependencies/release.py qualify --tag "$GITHUB_REF_NAME" \
+            --build "$BUILD_NUMBER" --previous "$PREVIOUS_APP"
+      - name: Sign locally, notarize and assess the extracted archive
         env:
           SIGN_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          CARTELLO_NOTARY_PROFILE: ${{ vars.CARTELLO_NOTARY_PROFILE }}
         run: |
-          app=target/Cartello.app
-          contents="$app/Contents"
-          python3 macOS/Dependencies/package.py check "$contents" user
-          python3 macOS/Dependencies/package.py audit "$contents" user
-          for lib in "$contents"/Frameworks/*.dylib; do
-            codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" "$lib"
-          done
-          # Developer ID signing changes the core hash before sealing Resources.
-          python3 macOS/Dependencies/package.py record "$contents" user
-          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_child.plist "$contents/MacOS/CartelloPlayer"
-          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_prod.plist "$app"
-          team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-          python3 -B macOS/Dependencies/archive.py
-          xcrun notarytool submit --wait --apple-id "$APPLE_ID" --team-id "$team" --password "$APPLE_APP_PASSWORD" target/Cartello-macOS-arm64.zip
-          xcrun stapler staple "$app"
-          python3 -B macOS/Dependencies/archive.py
-          mv target/Cartello-macOS-arm64.zip target/cartello-macos-aarch64.zip
-      - name: Upload the verified macOS archive
-        if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
+          python3 -B macOS/Dependencies/release.py distribute --tag "$GITHUB_REF_NAME" --build "$BUILD_NUMBER"
+      - name: Transfer only the verified binary, source and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: cartello-macos-aarch64
-          path: target/cartello-macos-aarch64.zip
-          archive: false
+          name: cartello-public
+          path: |
+            target/Cartello-macOS-arm64.zip
+            target/Cartello-macOS-arm64.zip.sha256
+            target/Cartello-source.zip
+            target/Cartello-source.zip.sha256
           if-no-files-found: error
 
-  collect-artifacts:
-    name: Collect release artifacts
-    needs: build-macos
-    if: github.ref_type == 'tag'
+  draft:
+    name: Check transferred bytes and prepare a draft
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
-      - name: Download the verified Mac archive
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          merge-multiple: true
-          skip-decompress: true
+          name: cartello-public
           path: release-artifacts
-      - name: Add files to release
-        uses: softprops/action-gh-release@v3
-        with:
-          draft: true
-          files: release-artifacts/cartello-macos-aarch64.zip
-          fail_on_unmatched_files: true
+      - name: Verify checksums and create a draft only
+        working-directory: release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check Cartello-macOS-arm64.zip.sha256 Cartello-source.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Cartello $GITHUB_REF_NAME" --generate-notes \
+            Cartello-macOS-arm64.zip Cartello-macOS-arm64.zip.sha256 Cartello-source.zip Cartello-source.zip.sha256

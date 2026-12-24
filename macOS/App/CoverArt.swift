@@ -82,13 +82,22 @@ actor CoverArt {
     images.totalCostLimit = 32 * 1024 * 1024
   }
 
-  private func key(_ url: URL) -> String {
+  private static func key(_ url: URL) -> String {
     SHA256.hash(data: Data(url.standardizedFileURL.path.utf8))
       .map { String(format: "%02x", $0) }.joined()
   }
 
   private func customFile(_ game: URL) -> URL {
-    custom.appending(path: key(game) + ".png")
+    custom.appending(path: Self.key(game) + ".png")
+  }
+
+  static func preserveCustom(from source: URL, to destination: URL, in folder: URL) throws {
+    let old = folder.appending(path: key(source) + ".png")
+    let new = folder.appending(path: key(destination) + ".png")
+    let fm = FileManager.default
+    if fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) {
+      try Data(contentsOf: old).write(to: new, options: .withoutOverwriting)
+    }
   }
 
   // The old stores are disposable cache data. Never enumerate Application Support,

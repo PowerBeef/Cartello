@@ -42,12 +42,16 @@ The first build downloads dependencies and compiles Mesa. Later builds reuse the
 
 Bring your own game files. Cartello reads **Z64, V64, N64, BIN, ZIP and 7Z** files in place. Removing a library entry leaves the original file and its saves on disk.
 
+**Press Esc or tap the controller’s Shortcut Button to pause.** Choose a state slot, save or load, take a screenshot, adjust quick settings or return to the library. See the [pause menu controls](macOS/README.md#pause-menu).
+
+Games start in full screen by default. To start in a window, turn off **Settings → Display → Start games in full screen**. In full screen the pointer hides after three seconds of inactivity and reappears when you move it.
+
 | Action | Shortcut |
 | --- | --- |
 | Open a game and play immediately | ⌘O |
 | Add games without launching them | ⇧⌘O |
 | Scan a folder and its subfolders | ⌥⌘O |
-| Pause or resume | ⌘P |
+| Pause menu or resume | Esc or ⌘P |
 | Choose one of ten save slots | ⌥0 through ⌥9 |
 | Save or load the selected slot | ⌘S or ⌘L |
 | Rewind after enabling it in **Settings → Gameplay** | ⌘R or F6 |
@@ -61,7 +65,9 @@ Bring your own game files. Cartello reads **Z64, V64, N64, BIN, ZIP and 7Z** fil
 
 **Cover art.** Cartello uses each game’s cartridge code and region to [find its front cover](macOS/README.md#game-covers) in [n64-tools](https://github.com/n64-tools/n64-flashcart-menu-metadata). Covers stay available offline. If there’s no match, you’ll see the Cartello cartridge. Right-click a game to **Change Cover…** or **Reset Cover**.
 
-**Privacy.** Automatic downloads are on by default. Each image request to GitHub can identify a game by its cartridge code. Your files, filenames and local paths stay on your Mac. For an offline library, turn off **Settings → Library → Download covers automatically** before importing games.
+**Privacy.** Automatic downloads are off by default. Each image request to GitHub can identify a game by its cartridge code. Your files, filenames and local paths stay on your Mac. To opt in, enable **Settings → Library → Download covers automatically**.
+
+**Moving from an earlier build?** [Back up and import existing saves](macOS/README.md#library-and-saves) before playing. If a game moves, choose **Locate Game** from its context menu to keep its favorite status, play history and custom cover.
 
 ## Controllers
 
@@ -85,6 +91,8 @@ The public app runs **ParaLLEl-RDP** through **Mesa KosmicKrisp** on **Metal 4**
 The default is 2× internal resolution with vertical sync enabled. Use **Settings → Display** to change game rendering independently of library sizing. The first launch can take longer while shaders compile. [Troubleshoot startup and display issues](macOS/README.md#troubleshooting).
 
 The public player runs locally. Netplay, RetroAchievements, Discord presence and the USB development bridge are [internal features](macOS/README.md#optional-developer-services). The player still reads [legacy cheat selections and Transfer Pak paths](macOS/README.md#library-and-saves).
+
+See the [release checklist](macOS/Release.md) for installation, verification, supported hardware tests and recovery.
 
 ## Help improve Cartello
 

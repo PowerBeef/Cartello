@@ -24,10 +24,13 @@ enum Tests {
       try await exerciseSession(URL(filePath: CommandLine.arguments[1]))
       return
     }
+    try await accessTests()
     try await coverTests()
     windowTests()
     libraryLayoutTests()
+    pauseLayoutTests()
     rendererTests()
+    try pauseTests()
     try mappingTests()
     try controllerTests()
     let controller = GCController.withExtendedGamepad()
@@ -63,24 +66,35 @@ enum Tests {
     check(assignedPorts(ports, available: [3, 4], first: 1) == [nil, 4, 3, nil])
     check(assignedPorts(ports, available: [], first: 0) == [nil, nil, nil, nil])
     var settings = PlaySettings()
+    check(settings.fullscreen && settings.forPlayer().fullscreen)
+    settings.fullscreen = false
     settings.integerScaling = true
     let data = try JSONEncoder().encode(settings)
     let wire = try JSONSerialization.jsonObject(with: data) as? [String: Any]
     check(wire?["integer_scaling"] as? Bool == true && wire?["integerScaling"] == nil)
     check(wire?["renderer"] == nil)
+    check(wire?["fullscreen"] as? Bool == false)
     let decoded = try JSONDecoder().decode(PlaySettings.self, from: data)
-    check(settings == decoded)
+    check(settings == decoded && !decoded.forPlayer().fullscreen)
+    settings.resetGameplayAndDisplay()
+    check(settings.fullscreen)
 
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let nested = root.appending(path: "Test Files")
     try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let file = nested.appending(path: "Test Game.Z64")
-    try Data([0x80, 0x37, 0x12, 0x40]).write(to: file)
+    try (Data([0x80, 0x37, 0x12, 0x40]) + Data(count: 4092)).write(to: file)
     try Data([0, 0, 0, 0]).write(to: root.appending(path: "Ignore.bin"))
     try Data().write(to: root.appending(path: "Ignore.txt"))
     let store = root.appending(path: "Library.json")
     let library = Library(store: store)
+    try Data("broken".utf8).write(to: root.appending(path: "broken.zip"))
+    try Data([0x80, 0x37, 0x12, 0x40]).write(to: root.appending(path: "tiny.z64"))
+    library.add([root])
+    library.cancelImports()
+    while library.importing { try await Task.sleep(for: .milliseconds(10)) }
+    check(library.games.isEmpty && library.error == nil)
     library.add([root, file])
     while library.importing { try await Task.sleep(for: .milliseconds(10)) }
     check(library.games.count == 1)
@@ -99,6 +113,67 @@ enum Tests {
     check(FileManager.default.fileExists(atPath: file.path))
     check(Library(store: store).games.isEmpty)
     print("Passed gamepad mappings, stick calibration, hot-plug, settings and library tests.")
+  }
+
+  @MainActor static func accessTests() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+    let old = root.appending(path: "Gopher64 Metal")
+    let now = root.appending(path: "Cartello")
+    let original = old.appending(path: "saves")
+    try fm.createDirectory(at: original, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let previous = old.appending(path: "Library.json")
+    let store = now.appending(path: "Library.json")
+    let rom = old.appending(path: "Original.Z64")
+    let moved = old.appending(path: "Moved.Z64")
+    let bytes = Data([0x80, 0x37, 0x12, 0x40]) + Data(count: 4092)
+    try bytes.write(to: rom)
+    try bytes.write(to: original.appending(path: "Fixture.mpk"))
+    try bytes.write(to: original.appending(path: "Ignore.exe"))
+    try fm.createSymbolicLink(at: original.appending(path: "Link.eep"), withDestinationURL: rom)
+    let game = Game(url: rom, favorite: true, lastPlayed: Date(timeIntervalSince1970: 100))
+    try JSONEncoder().encode([game]).write(to: previous)
+    let result = try PreviousData.importFiles(from: old, into: now)
+    check(result.games == [game] && result.count == 1)
+    let pak = now.appending(path: "saves/Fixture.mpk")
+    try Data([7]).write(to: pak)
+    let second = try PreviousData.importFiles(from: old, into: now)
+    check(second.count == 0)
+    check(try Data(contentsOf: pak) == Data([7]))
+    check(try Data(contentsOf: original.appending(path: "Fixture.mpk")) == bytes)
+    try fm.copyItem(at: previous, to: store)
+    let library = Library(store: store)
+    try fm.moveItem(at: rom, to: moved)
+    try library.relink(game, to: moved)
+    let restored = Library(store: store)
+    check(restored.games.first?.url == moved)
+    check(
+      restored.games.first?.favorite == true && restored.games.first?.lastPlayed == game.lastPlayed)
+    let message = try GameResource.transfer(moved)
+    let pipe = Pipe()
+    try pipe.fileHandleForWriting.write(contentsOf: message + Data([GameCommand.save.rawValue]))
+    try pipe.fileHandleForWriting.close()
+    let received = try GameResource.receive(
+      path: moved.path, length: String(message.count), input: pipe.fileHandleForReading)
+    check(try Data(contentsOf: received) == bytes)
+    check(try pipe.fileHandleForReading.readToEnd() == Data([GameCommand.save.rawValue]))
+    check(
+      (try? GameResource.receive(
+        path: moved.path, length: "65537", input: pipe.fileHandleForReading)) == nil)
+    try bytes.write(to: store)
+    let invalid = Library(store: store)
+    check(invalid.error != nil)
+    invalid.add([moved])
+    check(try Data(contentsOf: store) == bytes)
+    var progress = LaunchProgress(requested: .primary)
+    progress.receive("CARTELLO_V1 SAVE pending")
+    check(progress.pendingSaves)
+    progress.receive("CARTELLO_V1 SAVE recovered")
+    check(!progress.pendingSaves)
+    progress.receive("CARTELLO_V1 SAVE failed")
+    check(progress.saveFailure)
+    print("Passed migration, non-replacement, relinking, pipe framing and save status tests.")
   }
 
   static func coverTests() async throws {
@@ -127,7 +202,7 @@ enum Tests {
     let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: root) }
-    let game = root.appending(path: "Renamed Game.Z64")
+    let game = root.appending(path: "Renamed Game.N64")
     let copy = root.appending(path: "A copy.V64")
     let unknown = root.appending(path: "CZLE.bin")
     try header("CZLE").write(to: game)
@@ -176,6 +251,10 @@ enum Tests {
     let choice = root.appending(path: "Favorite.png")
     try png.write(to: choice)
     try await store.choose(choice, for: game)
+    let moved = root.appending(path: "Relocated.z64")
+    try CoverArt.preserveCustom(from: game, to: moved, in: custom)
+    check(await offline.thumbnail(for: moved)?.source == .custom)
+    check(await offline.thumbnail(for: game)?.source == .custom)
     try fm.removeItem(at: choice)
     do {
       try await store.choose(unknown, for: game)
@@ -308,6 +387,124 @@ enum Tests {
       automatic(5120, 2880, list: true).thumbnailWidth
         == automatic(3440, 1440, list: true).thumbnailWidth)
     print("Passed automatic and manual library sizing checks for grid and list.")
+  }
+
+  static func pauseLayoutTests() {
+    func layout(_ width: CGFloat, _ height: CGFloat) -> PauseLayout {
+      PauseLayout(viewport: CGSize(width: width, height: height))
+    }
+
+    // Include transient zero sizes, fractional points and both sides of the
+    // compact and side-by-side layout transitions during a live resize.
+    for height: CGFloat in [0, 160, 240, 280, 353.5, 354, 390, 410.5, 411, 720, 1440, 2880] {
+      for width in stride(from: CGFloat(0), through: 1024, by: 0.5) {
+        let menu = layout(width, height)
+        check((0...width).contains(menu.width) && (0...height).contains(menu.maxHeight))
+        check(menu.inset >= 0 && 2 * menu.inset <= menu.width)
+        check(menu.rowHeight >= 34 && menu.textScale >= 0.92)
+        check(menu.radius >= 0 && menu.radius * 2 <= min(menu.width, menu.maxHeight))
+      }
+    }
+    check(!layout(320, 240).sidebar && layout(640, 300).sidebar)
+    check(!layout(384, 960).sidebar && !layout(640, 480).sidebar)
+    check(layout(640, 480).width < layout(1280, 720).width)
+    check(layout(1280, 720) == layout(3440, 720))
+    check(layout(2560, 1440).width == layout(5120, 2880).width)
+
+    let viewport = CGSize(width: 1440, height: 900)
+    let list = LibraryLayout(viewport: viewport, size: .automatic, list: true)
+    let menu = PauseLayout(viewport: viewport)
+    check(menu.scale == list.scale && menu.textScale == list.textScale)
+    print("Passed pause menu sizing and library scaling checks.")
+  }
+
+  @MainActor static func pauseTests() throws {
+    var pad = MenuPad()
+    let select = PadAction.shortcuts.mask
+    check(pad.sample(select, menu: false, now: 1) == nil)
+    check(pad.sample(0, menu: false, now: 1.1) == .toggle)
+    check(pad.sample(0, menu: true, now: 1.2) == nil)
+    // Gameplay may see an entire chord between two VI polls.
+    for action in [PadAction.l, .r, .z, .b, .cLeft, .start] {
+      _ = pad.gameplay(select)
+      check(pad.gameplay(select | action.mask) == select | action.mask)
+      _ = pad.gameplay(select)
+      check(pad.sample(0, menu: false, now: 2) == nil)
+    }
+    let down = PadAction.dDown.mask
+    check(pad.sample(down, menu: true, now: 3) == .down)
+    check(pad.sample(down, menu: true, now: 3.1) == nil)
+    check(pad.sample(down, menu: true, now: 3.4) == .down)
+    check(pad.sample(0x5500_0000, menu: true, now: 4) == .up)
+    check(pad.sample(0x00ab_0000, menu: true, now: 4.1) == .left)
+    check(pad.sample(PadAction.b.mask, menu: true, now: 5) == .back)
+    check(pad.sample(PadAction.a.mask, menu: true, now: 6) == .select)
+    check(pad.sample(PadAction.a.mask, menu: true, now: 7) == nil)
+    pad.reset(holding: PadAction.a.mask)
+    check(pad.gameplay(PadAction.a.mask) == 0)
+    check(pad.gameplay(0) == 0 && pad.gameplay(PadAction.a.mask) == PadAction.a.mask)
+
+    let menu = PauseMenu(title: "Test", rumble: true)
+    check(menu.focus == .resume && !menu.items.contains(.load))
+    menu.activate(.load)
+    check(menu.pending == nil)
+    menu.handle(.down)
+    menu.handle(.left)
+    check(menu.pending == .previousSlot)
+    menu.pending = nil
+    menu.updateSlot(9, modified: 0, result: 0)
+    menu.activate(.save)
+    check(menu.pending == .save)
+    menu.pending = nil
+    menu.updateSlot(9, modified: 12345, result: 1)
+    check(menu.items.contains(.load) && !menu.failed)
+    for (item, command) in [
+      (PauseMenu.Item.save, GameCommand.save), (.load, .load), (.exit, .stop),
+    ] {
+      menu.activate(item)
+      check(menu.focus == .cancel && menu.pending == nil)
+      menu.handle(.select)
+      check(menu.page == .main && menu.pending == nil)
+      menu.activate(item)
+      menu.handle(.right)
+      menu.handle(.select)
+      check(menu.pending == command)
+      menu.pending = nil
+    }
+    menu.activate(.load)
+    menu.updateSlot(0, modified: 0, result: 0)
+    check(menu.page == .main && menu.pending == nil && !menu.items.contains(.load))
+    menu.activate(.settings)
+    menu.handle(.left)
+    check(menu.pending == .volumeDown)
+    menu.activate(.frameRate)
+    check(menu.pending == .frameRate)
+    menu.activate(.speed)
+    check(menu.pending == .fastForward)
+    menu.activate(.rumble)
+    check(!menu.rumble)
+    menu.handle(.back)
+    check(menu.page == .main && menu.focus == .settings)
+    menu.handle(.back)
+    check(menu.pending == .pause)
+
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let pixels = Data(Array(repeating: [UInt8(255), 0, 0, 0], count: 16).joined())
+    for wide in [true, false] {
+      let url = try GameScreenshots.save(
+        pixels, width: 8, height: 2, title: "../../Example",
+        widescreen: wide, folder: root)
+      let png = try Data(contentsOf: url)
+      guard let rep = NSBitmapImageRep(data: png) else { fail("Invalid PNG") }
+      check(rep.pixelsWide * (wide ? 9 : 3) == rep.pixelsHigh * (wide ? 16 : 4))
+      check(rep.colorAt(x: 0, y: 0)?.alphaComponent == 1)
+      check(
+        url.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path)
+    }
+    let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+    check(files.count == 2)
+    print("Passed pause shortcuts, navigation, confirmations, held input and PNG checks.")
   }
 
   static func mappingTests() throws {
@@ -472,6 +669,12 @@ enum Tests {
         PadAxes(aliases: ["Right Thumbstick"], read: { c }),
         PadAxes(aliases: ["Direction Pad"], analog: false, read: { d }),
       ])
+    for alias in ["View Button", "Button Minus", "Button Create", "Select Button"] {
+      var variant = full
+      variant.buttons[5] = key(alias)
+      guard let source = PadSource(variant) else { fail("Missing pad for " + alias) }
+      check(PadLayout.automatic(for: source)[.shortcuts] == [.options])
+    }
     let xbox = PadSource(full)!
     check(xbox.family == .xbox && xbox.dualStick)
     check(PadLayout.automatic(for: xbox)[.b] == [.east])
@@ -673,15 +876,62 @@ enum Tests {
       try await Task.sleep(for: .milliseconds(50))
     }
     check(saved)
-    try await Task.sleep(for: .milliseconds(300))
+    let stateFiles = try manager.contentsOfDirectory(at: states, includingPropertiesForKeys: nil)
+    guard let state = stateFiles.first(where: { $0.pathExtension == "state0" }),
+      manager.fileExists(atPath: URL(filePath: testRoot).appending(path: ".cartello-test").path)
+    else { fail("Expected a disposable state") }
+    let previous = try Data(contentsOf: state)
+    try manager.setAttributes([.posixPermissions: 0o400], ofItemAtPath: state.path)
+    library.send(.save)
+    for _ in 0..<100 where !library.progress.pendingSaves {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    check(library.progress.pendingSaves && library.error != nil)
+    check(try Data(contentsOf: state) == previous)
+    try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: state.path)
+    library.send(.retrySaves)
+    for _ in 0..<100 where library.progress.pendingSaves {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    check(!library.progress.pendingSaves && library.error == nil)
+    check(try Data(contentsOf: state) != previous)
+    print("Read-only slot preserved and retry committed while playing.")
+
     library.send(.load)
     for _ in 0..<120 {
       if library.progress.loaded { break }
       try await Task.sleep(for: .milliseconds(50))
     }
     check(library.progress.loaded && library.progress.presented)
+    // Request a separate slot and screenshot without resuming. Both must
+    // finish while the overlay is active, before the stop command arrives.
+    let shots = URL(filePath: testRoot).appending(path: "data/Screenshots")
+    func captures() -> Set<URL> {
+      Set((try? manager.contentsOfDirectory(at: shots, includingPropertiesForKeys: nil)) ?? [])
+    }
+    let before = captures()
+    let slot = state.deletingPathExtension().appendingPathExtension("state1")
+    let oldSlot = try? Data(contentsOf: slot)
     library.send(.pause)
-    try await Task.sleep(for: .milliseconds(150))
+    library.send(.capture)
+    library.send(.nextSlot)
+    library.send(.save)
+    for _ in 0..<200 {
+      if !captures().subtracting(before).isEmpty, let bytes = try? Data(contentsOf: slot),
+        bytes != oldSlot
+      {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(40))
+    }
+    guard let file = captures().subtracting(before).first,
+      let data = try? Data(contentsOf: file), let png = NSBitmapImageRep(data: data),
+      png.pixelsWide > 0,
+      let savedSlot = try? Data(contentsOf: slot), !savedSlot.isEmpty, savedSlot != oldSlot
+    else { fail("Missing paused PNG or new state in slot 1") }
+    let wide = library.settings.widescreen
+    check(png.pixelsWide * (wide ? 9 : 3) == png.pixelsHigh * (wide ? 16 : 4))
+    print("Verified paused capture and slot 1 write before resume.")
     library.stop()
     for _ in 0..<200 {
       if library.playing == nil { break }

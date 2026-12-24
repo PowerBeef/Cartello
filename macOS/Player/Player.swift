@@ -1,6 +1,7 @@
 import AppKit
 import CoreHaptics
 import GameController
+import SwiftUI
 
 // SDL runs its Cocoa event pump on this process's main thread. Keeping the
 // player separate lets SwiftUI continue handling library and settings events.
@@ -45,12 +46,20 @@ final class Player: NSObject {
     let clean = renderer.environment(inherited)
     for key in inherited.keys where clean[key] == nil { unsetenv(key) }
     for (key, value) in clean where inherited[key] != value { setenv(key, value, 1) }
-    let path = CommandLine.arguments[1]
+    guard
+      let resource = try? GameResource.receive(
+        path: CommandLine.arguments[1],
+        length: inherited[GameResource.lengthKey], input: .standardInput)
+    else {
+      FileHandle.standardOutput.write(Data("CARTELLO_V1 ERROR access\n".utf8))
+      exit(1)
+    }
+    let path = resource.path
     shared.title = URL(filePath: path).deletingPathExtension().lastPathComponent
     shared.settings = options
     // EOF means the library closed the session. Let the core flush saves.
     _ = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK)
-    let status = cartello_play_v2(
+    let status = cartello_play_v3(
       path, CommandLine.arguments[2], renderer.driverID,
       { port in
         MainActor.assumeIsolated { Player.shared.read(Int(port)) }
@@ -58,9 +67,11 @@ final class Player: NSObject {
       { port, on in
         MainActor.assumeIsolated { Player.shared.rumble(Int(port), on: on != 0) }
       },
-      {
-        MainActor.assumeIsolated { Player.shared.tick() }
+      { status in
+        let state = status?.pointee
+        return MainActor.assumeIsolated { Player.shared.tick(state) }
       })
+    withExtendedLifetime(resource) {}
     shared.pads.stop()
     for motor in shared.motors.values { motor.stop() }
     exit(status)
@@ -77,7 +88,8 @@ final class Player: NSObject {
     guard !testing, ready, NSApp.isActive, let mapper = mappers[port] else {
       return 0
     }
-    return mapper.read()
+    guard overlay == nil else { return 0 }
+    return menuPads[port].gameplay(mapper.read())
   }
 
   func rumble(_ port: Int, on: Bool) {
@@ -91,7 +103,129 @@ final class Player: NSObject {
 
   @objc func performCommand(_ item: NSMenuItem) { pending = GameCommand(rawValue: UInt8(item.tag)) }
 
-  func tick() -> Int32 {
+  private weak var gameWindow: NSWindow?
+  private var overlay: NSHostingView<PauseView>?
+  private var menu: PauseMenu? { overlay?.rootView.menu }
+  private var menuPads = [MenuPad](repeating: MenuPad(), count: 4)
+  private var menuPort: Int?
+
+  private func updateHints(_ model: PauseMenu) {
+    guard let port = menuPort, let layout = mappers[port]?.layout else {
+      model.usingPad = false
+      return
+    }
+    let source = pads.devices[port]?.source
+    func icon(_ action: PadAction, fallback: String) -> String {
+      guard let symbol = layout[action].first?.glyph(source),
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil
+      else { return fallback }
+      return symbol
+    }
+    model.usingPad = true
+    model.chooseIcon = icon(.a, fallback: "a.circle")
+    model.backIcon = icon(.b, fallback: "b.circle")
+  }
+
+  private func resetMenuPads() {
+    for port in mappers.indices {
+      menuPads[port].reset(holding: mappers[port]?.read() ?? 0)
+    }
+  }
+
+  private func showMenu() {
+    guard overlay == nil, let content = gameWindow?.contentView else { return }
+    let model = PauseMenu(title: title, rumble: settings.rumble)
+    updateHints(model)
+    let view = NSHostingView(rootView: PauseView(menu: model))
+    view.sizingOptions = []
+    view.frame = content.bounds
+    view.autoresizingMask = [.width, .height]
+    view.wantsLayer = true
+    content.addSubview(view, positioned: .above, relativeTo: nil)
+    overlay = view
+    resetMenuPads()
+    for motor in motors.values { motor.stop() }
+  }
+
+  private func hideMenu() {
+    guard let overlay else { return }
+    settings.rumble = overlay.rootView.menu.rumble
+    overlay.removeFromSuperview()
+    self.overlay = nil
+    resetMenuPads()
+  }
+
+  private func capture() {
+    guard let menu else { return }
+    let received = cartello_capture { rgba, width, height in
+      guard let rgba else { return }
+      let pixels = Data(bytes: rgba, count: Int(width) * Int(height) * 4)
+      MainActor.assumeIsolated {
+        let player = Player.shared
+        do {
+          _ = try GameScreenshots.save(
+            pixels, width: Int(width), height: Int(height), title: player.title,
+            widescreen: player.settings.widescreen)
+          player.menu?.notify("Saved PNG · Game → Show Screenshots")
+        } catch {
+          player.menu?.notify("Couldn’t save the screenshot.", failed: true)
+        }
+      }
+    }
+    if !received { menu.notify("No game image yet. Resume and try again.", failed: true) }
+  }
+
+  private func handleMenu(_ state: CartelloMenuState?) {
+    if let state {
+      showMenu()
+      if let menu {
+        menu.updateSlot(Int(state.slot), modified: state.modified, result: state.result)
+        menu.volume = Int((state.volume * 100).rounded())
+        menu.fastForward = state.fast_forward
+        menu.frameRate = state.frame_rate
+        if let key = MenuInput(rawValue: state.key) {
+          menuPort = nil
+          menu.usingPad = false
+          menu.handle(key)
+        }
+      }
+    } else {
+      hideMenu()
+    }
+
+    if !testing && NSApp.isActive {
+      let now = ProcessInfo.processInfo.systemUptime
+      for port in mappers.indices {
+        guard let mapper = mappers[port],
+          let input = menuPads[port].sample(mapper.read(), menu: state != nil, now: now)
+        else { continue }
+        menuPort = port
+        if let menu {
+          updateHints(menu)
+          menu.handle(input)
+        } else if input == .toggle && pending == nil {
+          pending = .pause
+        }
+        break
+      }
+    }
+    if let menu {
+      if pending == nil { pending = menu.pending }
+      menu.pending = nil
+      settings.rumble = menu.rumble
+    }
+    if pending == .capture {
+      capture()
+      pending = nil
+    }
+    if pending == .pause || pending == .stop {
+      hideMenu()
+    }
+  }
+
+  @objc private func showScreenshots() { GameScreenshots.show() }
+
+  func tick(_ state: CartelloMenuState?) -> Int32 {
     #if CARTELLO_PROFILE
       if testing { testField += 1 }
     #endif
@@ -104,6 +238,11 @@ final class Player: NSObject {
       }
       pads.onDisconnect = { [weak self] port in
         self?.mappers[port] = nil
+        self?.menuPads[port] = MenuPad()
+        if self?.menuPort == port {
+          self?.menuPort = nil
+          self?.menu?.usingPad = false
+        }
         self?.motors.removeValue(forKey: port)?.stop()
       }
       if !testing { pads.start() }
@@ -111,7 +250,7 @@ final class Player: NSObject {
       var actions: [(String, String, GameCommand)] = [
         ("Pause or Resume", "p", .pause), ("Save State", "s", .save),
         ("Load State", "l", .load), ("Fast Forward", "f", .fastForward),
-        ("Show Frame Rate", "i", .frameRate),
+        ("Show Frame Rate", "i", .frameRate), ("Retry Failed Saves", "", .retrySaves),
       ]
       if settings.rewind { actions.append(("Rewind", "r", .rewind)) }
       actions.append(("Stop Game", "w", .stop))
@@ -121,9 +260,14 @@ final class Player: NSObject {
         item.target = self
         item.tag = Int(code.rawValue)
       }
+      game.addItem(.separator())
+      game.addItem(
+        withTitle: "Show Screenshots", action: #selector(showScreenshots), keyEquivalent: ""
+      ).target = self
       NSApp.mainMenu?.insertItem(NSMenuItem(), at: 1)
       NSApp.mainMenu?.item(at: 1)?.submenu = game
       if let window = NSApp.windows.first(where: { $0.isVisible }) {
+        gameWindow = window
         window.title = title
         windowFit = WindowFit(window, preserveAspect: true)
       }
@@ -142,6 +286,7 @@ final class Player: NSObject {
         if checkpoint > 0 && testField == checkpoint { pending = .save }
       }
     #endif
+    handleMenu(state)
     defer { pending = nil }
     if pending == .pause || !NSApp.isActive {
       for motor in motors.values where motor.player != nil { motor.stop() }

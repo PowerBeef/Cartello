@@ -68,38 +68,56 @@ enum CartridgeHeader {
   }
 
   static func read(_ game: URL) -> String? {
-    guard game.isFileURL,
-      (try? game.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
-    else { return nil }
-    if ["zip", "7z"].contains(game.pathExtension.lowercased()) {
-      // Choose just one member. Concatenating files could turn a truncated header into a match.
-      guard let suffix = stream(["-tf", game.path], read: firstExtension) else { return nil }
-      return stream(["-xqOf", game.path, "*." + suffix], read: readHeader)
-    }
-    guard let file = try? FileHandle(forReadingFrom: game) else { return nil }
-    defer { try? file.close() }
-    return try? readHeader(file)
+    header(game, count: 64).flatMap(code(in:))
   }
 
-  private static func readHeader(_ file: FileHandle) throws -> String? {
-    var bytes = Data()
-    while bytes.count < 64 {
-      guard !Task.isCancelled, let part = try file.read(upToCount: 64 - bytes.count), !part.isEmpty
-      else { return nil }
-      bytes.append(part)
-    }
-    return code(in: bytes)
+  static func canImport(_ game: URL) -> Bool {
+    guard let bytes = header(game, count: 4096) else { return false }
+    return [[0x80, 0x37, 0x12, 0x40], [0x37, 0x80, 0x40, 0x12], [0x40, 0x12, 0x37, 0x80]].contains(
+      Array(bytes.prefix(4)))
   }
+
+  private static func header(_ game: URL, count: Int) -> Data? {
+    let archive = ["zip", "7z"].contains(game.pathExtension.lowercased())
+    guard game.isFileURL, !Task.isCancelled,
+      let values = try? game.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+      values.isRegularFile == true, let size = values.fileSize,
+      size <= (archive ? 512 : 256) * 1024 * 1024
+    else { return nil }
+    func read(_ file: FileHandle) throws -> Data? {
+      var bytes = Data()
+      while bytes.count < count {
+        guard !Task.isCancelled, let part = try file.read(upToCount: count - bytes.count),
+          !part.isEmpty
+        else { return nil }
+        bytes.append(part)
+      }
+      return bytes
+    }
+    if archive {
+      guard let suffix = stream(game, ["-tf", "-"], read: firstExtension), !Task.isCancelled else {
+        return nil
+      }
+      return stream(game, ["-xqOf", "-", "*." + suffix], read: read)
+    }
+    guard size >= count, let input = try? FileHandle(forReadingFrom: game) else { return nil }
+    defer { try? input.close() }
+    return try? read(input)
+  }
+
   private static func firstExtension(_ pipe: FileHandle) throws -> String? {
     var pending = Data()
+    var entries = 0
     while let part = try pipe.read(upToCount: 8192), !part.isEmpty {
       guard !Task.isCancelled else { return nil }
       pending.append(part)
       while let end = pending.firstIndex(of: 10) {
+        entries += 1
+        guard entries <= 4096 else { return nil }
         let line = pending[..<end]
         if let dot = line.lastIndex(of: 46) {
           let ext = String(decoding: line[(dot + 1)...], as: UTF8.self)
-          if ["z64", "v64", "n64", "bin", "Z64", "V64", "N64", "BIN"].contains(ext) { return ext }
+          if ["z64", "v64", "n64", "bin"].contains(ext.lowercased()) { return ext }
         }
         pending.removeSubrange(...end)
       }
@@ -109,12 +127,16 @@ enum CartridgeHeader {
   }
 
   // Only stdout is read. No shell or extraction into the filesystem.
-  private static func stream<T>(_ arguments: [String], read: (FileHandle) throws -> T?) -> T? {
+  private static func stream<T>(_ game: URL, _ arguments: [String], read: (FileHandle) throws -> T?)
+    -> T?
+  {
     let pipe = Pipe()
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/tar")
     process.arguments = arguments
-    process.standardInput = FileHandle.nullDevice
+    guard let input = try? FileHandle(forReadingFrom: game) else { return nil }
+    defer { try? input.close() }
+    process.standardInput = input
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return nil }

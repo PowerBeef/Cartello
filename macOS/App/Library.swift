@@ -3,7 +3,7 @@ import Observation
 import UniformTypeIdentifiers
 
 struct Game: Identifiable, Codable, Equatable, Sendable {
-  let url: URL
+  var url: URL
   var favorite = false
   var lastPlayed: Date?
   var id: URL { url }
@@ -14,25 +14,18 @@ struct Game: Identifiable, Codable, Equatable, Sendable {
   static func discover(_ urls: [URL]) -> [Game] {
     var files = Set<URL>()
     func add(_ url: URL) {
-      guard types.contains(url.pathExtension.lowercased()),
-        (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
-      else { return }
-      if !["7z", "zip"].contains(url.pathExtension.lowercased()) {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return }
-        defer { try? file.close() }
-        guard let bytes = try? file.read(upToCount: 4),
-          [[0x80, 0x37, 0x12, 0x40], [0x37, 0x80, 0x40, 0x12], [0x40, 0x12, 0x37, 0x80]].contains(
-            Array(bytes))
-        else { return }
+      guard types.contains(url.pathExtension.lowercased()), CartridgeHeader.canImport(url) else {
+        return
       }
       files.insert(url.resolvingSymlinksInPath().standardizedFileURL)
     }
     for url in urls where url.isFileURL {
+      if Task.isCancelled { return [] }
       if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
         let entries = FileManager.default.enumerator(
           at: url, includingPropertiesForKeys: [.isRegularFileKey],
           options: [.skipsHiddenFiles, .skipsPackageDescendants])
-        while let file = entries?.nextObject() as? URL { add(file) }
+        while !Task.isCancelled, let file = entries?.nextObject() as? URL { add(file) }
       } else {
         add(url)
       }
@@ -62,8 +55,9 @@ enum SectionID: String, CaseIterable, Identifiable {
 @Observable @MainActor
 final class Library {
   private(set) var games: [Game] = []
-  private var imports = 0
-  var importing: Bool { imports > 0 }
+  private var scans: [UUID: Task<[Game], Never>] = [:]
+  var importing: Bool { !scans.isEmpty }
+  func cancelImports() { for scan in scans.values { scan.cancel() } }
   private(set) var playing: Game?
   private(set) var ready = false
   private(set) var stopping = false
@@ -75,6 +69,11 @@ final class Library {
   private var player: Process?
   private var input: FileHandle?
   private let store: URL
+  private var access: ROMAccess?
+  private var canSave = true
+  private(set) var migrating = false
+  private var covers: URL { store.deletingLastPathComponent().appending(path: "Covers") }
+  var importSummary: String?
   var section = SectionID.all
   var query = ""
   var error: String?
@@ -140,10 +139,20 @@ final class Library {
         self.error = "Couldn’t import the previous library and saves. " + error.localizedDescription
       }
     }
-    if FileManager.default.fileExists(atPath: store.path) {
-      do { games = try JSONDecoder().decode([Game].self, from: Data(contentsOf: store)) } catch {
-        self.error = "Couldn’t read the game library. \(error.localizedDescription)"
+    do {
+      access = try ROMAccess(store: store)
+      if FileManager.default.fileExists(atPath: store.path) {
+        var restored = try PreviousData.readLibrary(store)
+        let original = restored
+        try access?.restore(&restored, covers: covers)
+        games = restored
+        if original != restored { save() } else { try access?.persist(for: restored) }
       }
+    } catch {
+      canSave = false
+      self.error =
+        "Couldn’t restore the library. The original files are protected. "
+        + error.localizedDescription
     }
     pads.reserveKeyboard = settings.keyboardOnly
   }
@@ -174,14 +183,28 @@ final class Library {
   }
 
   func add(_ urls: [URL], play: Bool = false) {
-    guard !urls.isEmpty else { return }
-    imports += 1
+    guard !urls.isEmpty, !migrating, canSave else { return }
+    let selections = urls.filter(\.isFileURL)
+    let scopes = selections.filter { $0.startAccessingSecurityScopedResource() }
+    let id = UUID()
+    let scan = Task.detached(priority: .userInitiated) { Game.discover(selections) }
+    scans[id] = scan
     Task {
-      let found = await Task.detached(priority: .userInitiated) { Game.discover(urls) }.value
-      imports -= 1
+      defer { for scope in scopes { scope.stopAccessingSecurityScopedResource() } }
+      let found = await scan.value
+      scans.removeValue(forKey: id)
+      guard !scan.isCancelled else { return }
       guard let first = found.first else {
-        error = "No supported files found. Choose a Z64, N64, V64, BIN, ZIP or 7Z file."
+        error =
+          "No readable games found. Choose an N64 game or an unencrypted ZIP or 7Z containing one."
         return
+      }
+      for url in selections {
+        do { try access?.select(url) } catch {
+          self.error =
+            "This location may need to be selected again after relaunch. "
+            + error.localizedDescription
+        }
       }
       let existing = Set(games.map(\.id))
       games += found.filter { !existing.contains($0.id) }
@@ -193,11 +216,84 @@ final class Library {
     }
   }
 
+  func locate(_ game: Game) {
+    let panel = NSOpenPanel()
+    panel.message =
+      "Locate “\(game.name)” to restore access. Your favorites, history and custom cover will be kept."
+    panel.allowedContentTypes = Game.types.compactMap { UTType(filenameExtension: $0) }
+    panel.prompt = "Locate"
+    panel.begin { [weak self] response in
+      guard response == .OK, let url = panel.url, let self else { return }
+      do { try self.relink(game, to: url) } catch {
+        self.error = "Couldn’t relink this game. " + error.localizedDescription
+      }
+    }
+  }
+
+  func relink(_ game: Game, to url: URL) throws {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    guard canSave, player == nil, !migrating,
+      let i = games.firstIndex(where: { $0.url == game.url }),
+      let replacement = Game.discover([url]).first
+    else { throw CocoaError(.fileReadCorruptFile) }
+    guard replacement.url == game.url || !games.contains(where: { $0.url == replacement.url })
+    else { throw CocoaError(.fileWriteFileExists) }
+    try access?.select(url)
+    try CoverArt.preserveCustom(from: game.url, to: replacement.url, in: covers)
+    games[i].url = replacement.url
+    games.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    save()
+  }
+
+  func choosePreviousData() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.message =
+      "Choose the old Cartello, gopher64 or Gopher64 Metal folder in Application Support. Only missing games, saves, states and custom covers will be imported."
+    panel.prompt = "Import Missing Data"
+    panel.begin { [weak self] response in
+      guard response == .OK, let source = panel.url, let self, self.canSave, self.player == nil,
+        !self.importing, !self.migrating
+      else { return }
+      self.migrating = true
+      let root = self.store.deletingLastPathComponent()
+      Task {
+        let scope = source.startAccessingSecurityScopedResource()
+        defer {
+          if scope { source.stopAccessingSecurityScopedResource() }
+          self.migrating = false
+        }
+        do {
+          let result = try await Task.detached {
+            try PreviousData.importFiles(from: source, into: root)
+          }.value
+          var seen = Set(self.games.map(\.url))
+          let added = result.games.filter { seen.insert($0.url).inserted }
+          self.games += added
+          self.games.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+          self.save()
+          if self.error == nil {
+            self.importSummary =
+              "Added \(added.count) games and copied \(result.count) files. Existing files were kept. Add the original games folder to restore access."
+          }
+        } catch {
+          self.error =
+            "Import incomplete. You can retry without replacing files. "
+            + error.localizedDescription
+        }
+      }
+    }
+  }
+
   private func save() {
+    guard canSave else { return }
     do {
       try FileManager.default.createDirectory(
         at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
       try JSONEncoder().encode(games).write(to: store, options: .atomic)
+      try access?.persist(for: games)
     } catch { self.error = error.localizedDescription }
   }
 
@@ -213,6 +309,7 @@ final class Library {
   }
 
   func launch(_ game: Game) {
+    guard !migrating else { return }
     guard player == nil else {
       showGame()
       return
@@ -225,8 +322,7 @@ final class Library {
     #endif
     progress = LaunchProgress(requested: renderer)
     guard FileManager.default.isReadableFile(atPath: game.url.path) else {
-      error =
-        "Can’t find “\(game.name)”. Reconnect its drive or add the file from its new location."
+      locate(game)
       return
     }
     let process = Process()
@@ -241,7 +337,10 @@ final class Library {
       options.players = max(settings.players, connected)
       let json = String(decoding: try JSONEncoder().encode(options), as: UTF8.self)
       process.arguments = [game.url.path, json, renderer.rawValue]
-      process.environment = renderer.environment(ProcessInfo.processInfo.environment)
+      let transfer = try GameResource.transfer(game.url)
+      var environment = renderer.environment(ProcessInfo.processInfo.environment)
+      environment[GameResource.lengthKey] = String(transfer.count)
+      process.environment = environment
       let pipe = Pipe()
       let output = Pipe()
       process.standardInput = pipe
@@ -257,6 +356,10 @@ final class Library {
       player = process
       input = pipe.fileHandleForWriting
       _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+      do { try pipe.fileHandleForWriting.write(contentsOf: transfer) } catch {
+        try? pipe.fileHandleForWriting.close()
+        self.error = "Couldn’t grant the player access. Try Locate Game."
+      }
       playing = game
       timeout = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -268,6 +371,13 @@ final class Library {
           for try await line in output.fileHandleForReading.bytes.lines {
             guard player === process else { return }
             progress.receive(line)
+            if line == "CARTELLO_V1 SAVE pending" {
+              self.error = Self.saveWarning
+            } else if line == "CARTELLO_V1 SAVE recovered", self.error == Self.saveWarning {
+              self.error = nil
+            } else if line == "CARTELLO_V1 SAVE failed" {
+              self.error = "A save failed. Check free space and permissions before saving again."
+            }
             if progress.ready && !ready && !stopping {
               timeout?.cancel()
               ready = true
@@ -287,6 +397,9 @@ final class Library {
     } catch { self.error = error.localizedDescription }
   }
 
+  private static let saveWarning =
+    "A save is waiting. Free disk space or restore write access, then choose Game → Retry Failed Saves before closing the game."
+
   private func finish(_ child: Process, game: Game) {
     guard progress.drained && progress.exited else { return }
     timeout?.cancel()
@@ -295,8 +408,14 @@ final class Library {
     let normal = child.terminationReason == .exit
     if !stopping && (!normal || status != 0) {
       let reason = progress.failure ?? "exit \(status)"
-      if normal && status == 1 {
-        error = "Couldn’t open “\(game.name)”. Check the ROM and save directory."
+      if reason == "save-read" {
+        error =
+          "Couldn’t read existing save data. Check the files and permissions before playing. No saves were replaced."
+      } else if reason == "access" {
+        error = "The player couldn’t read this game. Reconnect the drive or choose Locate Game."
+      } else if normal && status == 1 {
+        error =
+          "Couldn’t open “\(game.name)”. Check the save directory and use a valid game up to 256 MB, or an unencrypted ZIP or 7Z up to 512 MB."
       } else if normal && ["driver", "loader", "identity"].contains(reason) {
         error =
           "Couldn’t start \(progress.requested.name) (\(reason)). Reinstall Cartello to restore the bundled graphics libraries."
@@ -305,6 +424,10 @@ final class Library {
       } else {
         error = "The player couldn’t finish “\(game.name)” (\(reason))."
       }
+    }
+    if progress.pendingSaves || progress.saveFailure {
+      error =
+        "Some progress couldn’t be saved before the player closed. Check disk space and permissions. The previous files were kept."
     }
     player = nil
     try? input?.close()

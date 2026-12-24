@@ -10,6 +10,8 @@ Cartello is an independent Nintendo 64 emulator. The canonical repository is [Po
 - Use a full build after Rust, C++, bridge, dependency or build-script changes. Use `./macOS/build.sh swift` only with a matching existing public bundle. The internal equivalent is `./macOS/build.sh internal swift`.
 - Only package the public app with `python3 -B macOS/Dependencies/archive.py`. Internal and profiling apps have separate identifiers and output folders.
 
+For release builds, follow [the release checklist](macOS/Release.md). Keep app-scoped read access local. The player reads the short-lived resource bookmark from stdin before command bytes. The retry command is byte 8 and the Rust bridge handles it before SDL. Exercise initial access, relaunch and bookmark renewal with `python3 -B macOS/Tests/sandbox_access.py` and check rejection of malformed files with `python3 -B macOS/Tests/invalid_inputs.py`.
+
 ## Data and dependencies
 
 - Preserve the one-time migration from Gopher64 Metal and the original data. Keep legacy settings read-only. Preserve controller bit mappings, the serialized device layout and all four state members, including opaque `ra_state` when offline. Drain pending writes before closing the player.

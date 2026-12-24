@@ -8,19 +8,58 @@ pub struct Callbacks {
     pub driver: u32,
     pub read_pad: extern "C" fn(u32) -> u32,
     pub rumble: extern "C" fn(u32, u32),
-    command: extern "C" fn() -> i32,
+    command: extern "C" fn(*const MenuState) -> i32,
+}
+
+// Matched by CartelloMenuState in macOS/Player/Core.h.
+#[repr(C)]
+pub struct MenuState {
+    pub modified: i64,
+    pub slot: u32,
+    pub key: u32,
+    pub volume: f32,
+    pub result: i32,
+    pub fast_forward: bool,
+    pub frame_rate: bool,
 }
 
 impl Callbacks {
-    pub fn dispatch_command(self) {
-        let code = (self.command)();
-        if code != 0 {
-            let mut event = sdl3_sys::events::SDL_Event::default();
-            event.user.r#type = u32::from(sdl3_sys::events::SDL_EVENT_USER);
-            event.user.code = code;
-            unsafe { sdl3_sys::events::SDL_PushEvent(&mut event) };
+    pub fn dispatch_command(self, ui: &mut ui::Ui, menu: Option<&MenuState>) {
+        let code = (self.command)(menu.map_or(std::ptr::null(), std::ptr::from_ref));
+        match code {
+            0 => {}
+            8 => ui.storage.writer.retry(),
+            12 | 13 if menu.is_some() => {
+                let step = if code == 12 { -0.05 } else { 0.05 };
+                let gain = (ui.audio.gain + step).clamp(0.0, 2.0);
+                if ui.audio.audio_stream.is_null()
+                    || unsafe {
+                        sdl3_sys::audio::SDL_SetAudioStreamGain(ui.audio.audio_stream, gain)
+                    }
+                {
+                    ui.audio.gain = gain;
+                }
+            }
+            _ => send_event(code),
         }
     }
+}
+
+pub fn send_event(code: i32) {
+    let mut event = sdl3_sys::events::SDL_Event::default();
+    event.user.r#type = u32::from(sdl3_sys::events::SDL_EVENT_USER);
+    event.user.code = code;
+    unsafe { sdl3_sys::events::SDL_PushEvent(&mut event) };
+}
+
+/// # Safety
+/// Only call synchronously from the player's main-thread command callback.
+/// The receiver must copy the borrowed RGBA data before returning.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cartello_capture(
+    receive: Option<unsafe extern "C" fn(*const u8, u32, u32)>,
+) -> bool {
+    unsafe { ui::video::rdp_capture(receive) }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -97,13 +136,13 @@ pub fn driver_files(driver: u32) -> Option<(&'static str, &'static str)> {
 /// The Swift helper passes two NUL-terminated UTF-8 strings and three callbacks
 /// valid until this function returns. Called once, on the main thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cartello_play_v2(
+pub unsafe extern "C" fn cartello_play_v3(
     path: *const c_char,
     settings: *const c_char,
     driver: u32,
     read_pad: extern "C" fn(u32) -> u32,
     rumble: extern "C" fn(u32, u32),
-    command: extern "C" fn() -> i32,
+    command: extern "C" fn(*const MenuState) -> i32,
 ) -> i32 {
     if driver_files(driver).is_none() {
         return 2;

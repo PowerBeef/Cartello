@@ -85,7 +85,7 @@ enum Renderer: String, CaseIterable, Sendable {
       }
       return !["VK_", "GRANITE_VULKAN_", "MESA_", "DYLD_", "PARALLEL_RDP_"].contains(
         where: key.hasPrefix)
-        && key != "SDL_VULKAN_LIBRARY"
+        && key != "SDL_VULKAN_LIBRARY" && key != GameResource.lengthKey
     }
     #if CARTELLO_PROFILE
       // Rust checks the marker and temp-root boundary before initializing Vulkan.
@@ -113,6 +113,8 @@ struct LaunchProgress {
   var ready = false
   var presented = false
   var failure: String?
+  var pendingSaves = false
+  var saveFailure = false
   var loaded = false
   var drained = false
   var exited = false
@@ -136,6 +138,12 @@ struct LaunchProgress {
       entered = true
     } else if line == "CARTELLO_V1 PRESENT" {
       presented = true
+    } else if line == "CARTELLO_V1 SAVE pending" {
+      pendingSaves = true
+    } else if line == "CARTELLO_V1 SAVE recovered" {
+      pendingSaves = false
+    } else if line == "CARTELLO_V1 SAVE failed" {
+      saveFailure = true
     } else if line == "CARTELLO_V1 LOAD ok" {
       loaded = true
     } else if line.hasPrefix("CARTELLO_V1 ERROR ") {

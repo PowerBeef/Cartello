@@ -226,7 +226,11 @@ struct PadSource {
       ["buttonmenu", "menubutton", "menu", "startbutton", "buttonstart", "start", "plusbutton"])
     bind(
       .options,
-      ["buttonoptions", "optionsbutton", "options", "minusbutton", "selectbutton", "select"])
+      [
+        "buttonoptions", "optionsbutton", "options", "minusbutton", "selectbutton", "select",
+        "viewbutton", "buttonview", "backbutton", "buttonminus", "buttonselect", "buttonshare",
+        "buttoncreate",
+      ])
     bind(.leftShoulder, ["leftshoulder", "leftbumper", "lbutton", "buttonl", "l", "l1"])
     bind(.rightShoulder, ["rightshoulder", "rightbumper", "rbutton", "buttonr", "r", "r1"])
     if family == .n64 {

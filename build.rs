@@ -191,6 +191,8 @@ fn main() {
         .allowlist_function("rdp_translate_busy_until")
         .allowlist_function("rdp_onscreen_message")
         .allowlist_function("rdp_check_callback")
+        .allowlist_function("rdp_peek_callback")
+        .allowlist_function("rdp_capture")
         .allowlist_function("rdp_check_rdram")
         .allowlist_function("rdp_state_size")
         .allowlist_function("rdp_save_state")

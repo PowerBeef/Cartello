@@ -117,6 +117,8 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                 elif kind == "CAPS":
                     keys = ("subgroup_size", "int8", "int16", "sync2", "swapchain_format")
                     capabilities = dict(zip(keys, map(int, parts), strict=True))
+                elif kind == "SAVE" and parts != ["recovered"]:
+                    errors.append("save-" + "-".join(parts))
                 elif kind == "ERROR":
                     errors.append(" ".join(parts))
                 elif kind in ("PRESENT", "RUNNING", "INITIALIZED"):

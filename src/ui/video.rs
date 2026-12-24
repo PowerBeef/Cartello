@@ -7,6 +7,7 @@ mod bindings {
 }
 use crate::{device, ui};
 pub use bindings::*;
+use std::time::{Duration, Instant};
 
 const PAL_WIDESCREEN_WIDTH: i32 = 512;
 const PAL_STANDARD_WIDTH: i32 = 384;
@@ -25,7 +26,6 @@ fn build_gfx_info(device: &mut device::Device, netplay: bool) -> GFX_INFO {
         DPC_END_REG: &mut device.rdp.regs_dpc[device::rdp::DPC_END_REG],
         DPC_STATUS_REG: &mut device.rdp.regs_dpc[device::rdp::DPC_STATUS_REG],
         PAL: device.cart.pal,
-        fullscreen: device.ui.video.fullscreen,
         widescreen: device.ui.video.widescreen,
         vsync: if !netplay {
             device.ui.config.video.vsync
@@ -153,9 +153,6 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
     if !unsafe { sdl3_sys::video::SDL_ShowWindow(device.ui.video.window) } {
         return Err(sdl_failure("show"));
     }
-    unsafe {
-        sdl3_sys::everything::SDL_HideCursor();
-    }
 
     let gfx_info = build_gfx_info(device, netplay);
     let cache_path = device.ui.apple.and_then(|session| {
@@ -212,6 +209,7 @@ pub fn close(ui: &ui::Ui) {
 fn destroy_window(ui: &ui::Ui) {
     unsafe {
         if !ui.video.window.is_null() {
+            sdl3_sys::mouse::SDL_ShowCursor();
             sdl3_sys::video::SDL_DestroyWindow(ui.video.window);
         }
         if ui.apple.is_some() {
@@ -250,35 +248,158 @@ pub fn load_state(device: &mut device::Device, rdp_state: *const u8, rdp_state_l
     }
 }
 
-pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
-    let mut paused = true;
-    let mut frame_advance = false;
-    while paused && !frame_advance {
-        std::thread::sleep(std::time::Duration::from_secs_f64(frame_time));
+fn should_hide_cursor(
+    last_activity: &mut Option<Instant>,
+    flags: sdl3_sys::video::SDL_WindowFlags,
+    moved: bool,
+    now: Instant,
+) -> bool {
+    use sdl3_sys::video::*;
+    let focused = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS;
+    let obscured = SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+    if flags & focused != focused || flags & obscured != 0 {
+        *last_activity = None;
+        return false;
+    }
+    if moved {
+        *last_activity = Some(now);
+    }
+    now.duration_since(*last_activity.get_or_insert(now)) >= Duration::from_secs(3)
+}
+
+// Both playing and paused sessions poll here on the player’s main thread.
+// Use the live window flags, since macOS can switch Spaces independently.
+fn poll_window(video: &mut ui::Video) -> CALL_BACK {
+    let mut callback = unsafe { rdp_check_callback() };
+    let flags = unsafe { sdl3_sys::video::SDL_GetWindowFlags(video.window) };
+    callback.paused |= flags & sdl3_sys::video::SDL_WINDOW_MINIMIZED != 0;
+    let visible = !should_hide_cursor(
+        &mut video.last_cursor_activity,
+        if callback.paused {
+            sdl3_sys::video::SDL_WindowFlags::default()
+        } else {
+            flags
+        },
+        callback.mouse_moved,
+        Instant::now(),
+    );
+    unsafe {
+        if visible != sdl3_sys::mouse::SDL_CursorVisible() {
+            if visible {
+                sdl3_sys::mouse::SDL_ShowCursor();
+            } else {
+                sdl3_sys::mouse::SDL_HideCursor();
+            }
+        }
+    }
+    callback
+}
+
+fn apply_controls(ui: &mut ui::Ui, callback: &CALL_BACK) {
+    if ui.storage.save_state_slot != callback.save_state_slot {
+        if !callback.paused {
+            onscreen_message(
+                &format!("Switching savestate slot to {}", callback.save_state_slot),
+                ui::video::MESSAGE_LENGTH_MESSAGE_VERY_SHORT,
+            );
+        }
+        ui.storage.save_state_slot = callback.save_state_slot;
+        ui.storage
+            .paths
+            .savestate_file_path
+            .set_extension(format!("state{}", callback.save_state_slot));
+    }
+    if callback.lower_volume {
+        ui::audio::lower_audio_volume(ui);
+    } else if callback.raise_volume {
+        ui::audio::raise_audio_volume(ui);
+    }
+}
+
+// Paused actions run at the same field boundary as normal manual saves.
+// No guest instructions run while navigating the menu.
+pub fn pause_loop(device: &mut device::Device, frame_time: f64) {
+    let mut result = 0;
+    let mut slot = None;
+    let mut modified = 0;
+    while device.cpu.running {
+        std::thread::sleep(Duration::from_secs_f64(frame_time));
         unsafe { sdl3_sys::events::SDL_PumpEvents() };
-        ui::input::get(ui, 0); // to gather hotkey input
         #[cfg(feature = "achievements")]
         crate::retroachievements::do_idle();
-        if let Some(apple) = ui.apple {
-            apple.dispatch_command();
+
+        let ui = &mut device.ui;
+        let state = unsafe { rdp_peek_callback() };
+        if !state.emu_running {
+            device.cpu.running = false;
+            break;
         }
-        let callback = unsafe { rdp_check_callback() };
-        // A menu or controller request while paused must still reach the
-        // next savestate processing pass.
-        ui.savestate.save_state |= callback.save_state;
-        ui.savestate.load_state |= callback.load_state;
-        ui.savestate.load_rewind |= callback.load_rewind && ui.config.emulation.rewind;
-        paused = callback.paused;
-        frame_advance = callback.frame_advance;
+        let menu = state.paused.then(|| {
+            if slot != Some(state.save_state_slot) || result != 0 {
+                slot = Some(state.save_state_slot);
+                modified = ui
+                    .storage
+                    .paths
+                    .savestate_file_path
+                    .with_extension(format!("state{}", state.save_state_slot))
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |duration| duration.as_secs().max(1) as i64);
+            }
+            ui::apple::MenuState {
+                key: state.menu_key,
+                volume: ui.audio.gain,
+                slot: state.save_state_slot,
+                modified,
+                result,
+                fast_forward: !state.enable_speedlimiter,
+                frame_rate: state.frame_rate,
+            }
+        });
+        result = 0;
+        if let Some(apple) = ui.apple {
+            apple.dispatch_command(ui, menu.as_ref());
+        }
+        let callback = poll_window(&mut ui.video);
+        device.cpu.running = callback.emu_running;
+        if !device.cpu.running {
+            break;
+        }
+        apply_controls(ui, &callback);
+        ui.speed_limiter.enabled = callback.enable_speedlimiter;
+        if device.bk2_playback.is_none() {
+            if callback.save_state {
+                result = if crate::savestates::save_paused(device) {
+                    1
+                } else {
+                    -1
+                };
+            } else if callback.load_state || (callback.load_rewind && ui.config.emulation.rewind) {
+                if crate::savestates::load_savestate(device, callback.load_rewind, None) {
+                    if callback.paused {
+                        ui::apple::send_event(6);
+                    }
+                    break;
+                }
+                result = -2;
+            }
+        }
+        if !callback.paused || callback.frame_advance {
+            break;
+        }
     }
+    // A Return or arrow used to dismiss the menu must not reach the guest.
+    unsafe { sdl3_sys::keyboard::SDL_ResetKeyboard() };
 }
 
 pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
     if let Some(apple) = device.ui.apple {
-        apple.dispatch_command();
+        apple.dispatch_command(&mut device.ui, None);
     }
     let mut speed_limiter_toggled = false;
-    let callback = unsafe { rdp_check_callback() };
+    let callback = poll_window(&mut device.ui.video);
     device.cpu.running = callback.emu_running;
     if !device.online() && device.bk2_playback.is_none() {
         if callback.save_state {
@@ -306,24 +427,7 @@ pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
         device.ui.speed_limiter.enabled = callback.enable_speedlimiter;
     }
 
-    if device.ui.storage.save_state_slot != callback.save_state_slot {
-        onscreen_message(
-            &format!("Switching savestate slot to {}", callback.save_state_slot),
-            ui::video::MESSAGE_LENGTH_MESSAGE_VERY_SHORT,
-        );
-        device.ui.storage.save_state_slot = callback.save_state_slot;
-        device
-            .ui
-            .storage
-            .paths
-            .savestate_file_path
-            .set_extension(format!("state{}", callback.save_state_slot));
-    }
-    if callback.lower_volume {
-        ui::audio::lower_audio_volume(&mut device.ui);
-    } else if callback.raise_volume {
-        ui::audio::raise_audio_volume(&mut device.ui);
-    }
+    apply_controls(&mut device.ui, &callback);
 
     #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
@@ -365,4 +469,54 @@ pub fn onscreen_message(message: &str, milliseconds: MESSAGE_LENGTH) {
         let c_message = std::ffi::CString::new(message).unwrap();
         rdp_onscreen_message(c_message.as_ptr(), milliseconds)
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Instant, should_hide_cursor};
+    use sdl3_sys::video::*;
+
+    #[test]
+    fn movement_reveals_cursor_and_restarts_full_idle_period() {
+        let flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS;
+        let start = Instant::now();
+        let mut last = None;
+        let mut hidden = |ms, moved| {
+            should_hide_cursor(&mut last, flags, moved, start + Duration::from_millis(ms))
+        };
+        assert!(!hidden(0, false));
+        assert!(!hidden(2999, false));
+        assert!(hidden(3000, false));
+        assert!(hidden(4200, false));
+        assert!(!hidden(4201, true));
+        assert!(!hidden(7000, true));
+        assert!(!hidden(9999, false));
+        assert!(hidden(10000, false));
+    }
+
+    #[test]
+    fn leaving_fullscreen_or_losing_focus_restores_cursor_and_resets_idle_time() {
+        let focused = SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS;
+        let active = focused | SDL_WINDOW_FULLSCREEN;
+        for inactive in [
+            focused,
+            SDL_WINDOW_FULLSCREEN | SDL_WINDOW_INPUT_FOCUS,
+            SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MOUSE_FOCUS,
+            active | SDL_WINDOW_HIDDEN,
+            active | SDL_WINDOW_MINIMIZED,
+            active | SDL_WINDOW_OCCLUDED,
+        ] {
+            let start = Instant::now();
+            let mut last = None;
+            let mut hidden = |s, flags| {
+                should_hide_cursor(&mut last, flags, false, start + Duration::from_secs(s))
+            };
+            assert!(!hidden(0, active));
+            assert!(hidden(3, active));
+            assert!(!hidden(4, inactive));
+            assert!(!hidden(30, inactive));
+            assert!(!hidden(31, active));
+            assert!(hidden(34, active));
+        }
+    }
 }

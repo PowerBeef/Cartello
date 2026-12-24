@@ -6,6 +6,9 @@ import Observation
 enum GameCommand: UInt8 {
   case save = 1
   case load, stop, fastForward, rewind, pause, frameRate
+  case retrySaves = 8  // Handled by the Rust bridge before SDL.
+  case capture = 9  // Handled locally by the player.
+  case previousSlot, nextSlot, volumeDown, volumeUp
 }
 
 struct PlaySettings: Codable, Equatable {
@@ -21,7 +24,7 @@ struct PlaySettings: Codable, Equatable {
   var crt = false
   var vsync = true
   var widescreen = false
-  var fullscreen = false
+  var fullscreen = true
   var integerScaling = false
   var ssaa = false
   var overclock = false

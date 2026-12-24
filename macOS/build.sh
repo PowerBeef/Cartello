@@ -46,7 +46,7 @@ if [[ ${1:-} == benchmark ]]; then
 fi
 if [[ ${1:-} == test ]]; then
     cargo test --locked --release --lib "${features[@]}"
-    "${swift[@]}" macOS/Shared/*.swift macOS/App/{Library,LibraryLayout,FlashcartCatalog,CoverArt}.swift macOS/Tests/*.swift -o "$out/MacTests"
+    "${swift[@]}" macOS/Shared/*.swift macOS/App/{Library,ROMAccess,LibraryLayout,FlashcartCatalog,CoverArt}.swift macOS/Tests/*.swift -o "$out/MacTests"
     "$out/MacTests"
     exit
 fi
@@ -81,7 +81,13 @@ bin="$contents/MacOS"
 resources="$contents/Resources"
 mkdir -p "$frameworks" "$bin" "$resources"
 if [[ ${1:-} != swift ]]; then
-    cargo build --jobs "${CARGO_BUILD_JOBS:-4}" --locked --profile "$profile" --lib "${features[@]}"
+    # TOML arrays append to the checked-in CPU and linker flags. Preserve spaces.
+    remap=$(python3 -c 'import json, os
+paths = [(os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo"), "/cargo-home"),
+         (os.getcwd(), "/cartello"), (os.environ["CARGO_TARGET_DIR"], "/cargo-target")]
+print("target.aarch64-apple-darwin.rustflags=" + json.dumps(
+    ["--remap-path-prefix=" + os.path.realpath(p) + "=" + label for p, label in paths]))')
+    cargo --config "$remap" build --jobs "${CARGO_BUILD_JOBS:-4}" --locked --profile "$profile" --lib "${features[@]}"
     cp "$CARGO_TARGET_DIR/$profile/libcartello.dylib" "$frameworks/"
     libraries=(libcartello.dylib)
     if [[ "$variant" != user ]]; then
@@ -95,7 +101,7 @@ if [[ ${1:-} != swift ]]; then
         chmod u+w "$frameworks/$name"
         install_name_tool -id "@rpath/$name" "$frameworks/$name"
         codesign -fs - "$frameworks/$name"
-        if [[ $variant == profile && $name == libcartello.dylib ]]; then
+        if [[ $variant != internal && $name == libcartello.dylib ]]; then
             ditto "$CARGO_TARGET_DIR/$profile/$name.dSYM" "$scratch/$name.dSYM"
         fi
     done
@@ -119,6 +125,9 @@ cp macOS/Covers/FrontCovers.json "$resources/"
 cp macOS/Covers/CoverCredits.txt "$resources/Licenses/"
 cp macOS/Info.plist "$contents/"
 version=$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)
+build_number=${CARTELLO_BUILD_NUMBER:-1}
+[[ $build_number =~ ^[1-9][0-9]*$ ]] || { echo "Invalid Cartello build number" >&2; exit 1; }
+plutil -replace CFBundleVersion -string "$build_number" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 if [[ "$variant" != user ]]; then
     plutil -replace CFBundleIdentifier -string "io.github.powerbeef.cartello.$variant" "$contents/Info.plist"
@@ -130,7 +139,9 @@ compile_app() {
     local module="$1"
     shift
     local debug_flags=()
-    if [[ $variant == profile ]]; then
+    if [[ $variant == user ]]; then
+        debug_flags=(-gline-tables-only)
+    elif [[ $variant == profile ]]; then
         debug_flags=(-g -emit-executable -emit-module-path "$scratch/$module.swiftmodule")
     fi
     "${swift[@]}" ${debug_flags[@]+"${debug_flags[@]}"} "$@" -o "$bin/$module"
@@ -138,9 +149,12 @@ compile_app() {
 compile_app CartelloPlayer -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift \
     -L "$frameworks" -lcartello -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
 compile_app Cartello macOS/Shared/*.swift macOS/App/*.swift
-if [[ $variant == profile ]]; then
+if [[ $variant != internal ]]; then
     for exe in CartelloPlayer Cartello; do
         mv "$bin/$exe.dSYM" "$scratch/"
+        if [[ $variant == user ]]; then
+            xcrun strip -S "$bin/$exe"
+        fi
     done
     # Keep debug data out of the signed bundle. Retain earlier UUIDs for old traces.
     mkdir -p "$out/Symbols"

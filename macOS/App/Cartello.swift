@@ -6,12 +6,29 @@ import UniformTypeIdentifiers
 @main
 struct Cartello: App {
   @State private var library = Library()
+  @Environment(\.openWindow) private var openWindow
 
   var body: some Scene {
     Window("Cartello", id: "library") {
       LibraryWindow(library: library)
         .frame(minWidth: 540, minHeight: 320)
         .background(WindowMonitor())
+        .disabled(library.migrating)
+        .overlay {
+          if library.migrating {
+            ProgressView("Importing previous data…").padding().background(
+              .regularMaterial, in: .rect(cornerRadius: 12))
+          }
+        }
+        .alert(
+          "Previous Data",
+          isPresented: Binding(
+            get: { library.importSummary != nil }, set: { if !$0 { library.importSummary = nil } })
+        ) {
+          Button("OK") { library.importSummary = nil }
+        } message: {
+          Text(library.importSummary ?? "")
+        }
         .onOpenURL { url in library.add([url], play: true) }
         .onAppear { library.pads.start() }
         .alert(
@@ -20,7 +37,13 @@ struct Cartello: App {
             get: { library.error != nil }, set: { if !$0 { library.error = nil } }
           )
         ) {
-          if library.stopping {
+          if library.progress.pendingSaves && library.ready && !library.stopping {
+            Button("Retry Saves") {
+              library.dismissError()
+              library.send(.retrySaves)
+            }
+            Button("Later", role: .cancel) { library.dismissError() }
+          } else if library.stopping {
             Button("Force Stop", role: .destructive) { library.forceStop() }
             Button("Wait", role: .cancel) { library.dismissError() }
           } else {
@@ -29,6 +52,9 @@ struct Cartello: App {
         } message: {
           Text(library.error ?? "")
         }
+    }
+    .onChange(of: library.playing?.id) { previous, current in
+      if previous != nil && current == nil { openWindow(id: "library") }
     }
     .windowResizability(.contentMinSize)
     .initialSize(width: 1040, height: 670)
@@ -46,9 +72,12 @@ struct Cartello: App {
           "o", modifiers: [.command, .shift])
         Button("Add Folder…") { library.choose(folder: true) }.keyboardShortcut(
           "o", modifiers: [.command, .option])
+        Button("Import Previous Data…") { library.choosePreviousData() }
+          .disabled(library.playing != nil || library.importing || library.migrating)
       }
       CommandMenu("Game") {
         Button("Show Game") { library.showGame() }.disabled(library.playing == nil)
+        Button("Show Screenshots") { GameScreenshots.show() }
         Button("Copy Graphics Details") { library.copyGraphicsDetails() }
           .disabled(library.progress.active == nil && library.progress.failure == nil)
         Group {
@@ -56,6 +85,8 @@ struct Cartello: App {
           Button("Save State") { library.send(.save) }.keyboardShortcut("s")
           Button("Load State") { library.send(.load) }.keyboardShortcut("l")
         }.disabled(!library.ready || library.stopping)
+        Button("Retry Failed Saves") { library.send(.retrySaves) }
+          .disabled(!library.ready || !library.progress.pendingSaves || library.stopping)
         Button("Stop Game") { library.stop() }.disabled(library.playing == nil || library.stopping)
         Divider()
         ForEach(Array(SectionID.allCases.enumerated()), id: \.offset) { i, section in
@@ -87,7 +118,7 @@ struct LibraryWindow: View {
   @State private var dropActive = false
   @AppStorage("listView") private var list = false
   @AppStorage(LibraryItemSize.preference) private var itemSize = LibraryItemSize.automatic
-  @AppStorage(CoverPreferences.downloads) private var automaticCovers = true
+  @AppStorage(CoverPreferences.downloads) private var automaticCovers = false
   @State private var coverVersions: [URL: Int] = [:]
   @State private var resetVersion = 0
 
@@ -125,7 +156,8 @@ struct LibraryWindow: View {
           Image(systemName: library.pads.count == 0 ? "keyboard" : "gamecontroller.fill")
           Text(library.pads.count == 0 ? "Keyboard" : "\(library.pads.count) connected")
           Spacer()
-          SettingsLink { Image(systemName: "gearshape") }.help("Settings")
+          SettingsLink { Image(systemName: "gearshape") }.accessibilityLabel("Settings").help(
+            "Settings")
         }
         .font(.callout).foregroundStyle(.secondary).buttonStyle(.plain).padding(14)
       }
@@ -138,7 +170,11 @@ struct LibraryWindow: View {
           collection
             .searchable(text: $library.query, prompt: "Search games")
             .toolbar {
-              if library.importing { ProgressView().controlSize(.small) }
+              if library.importing {
+                ProgressView("Reading games").labelsHidden().controlSize(.small)
+                Button("Cancel Import", systemImage: "xmark.circle") { library.cancelImports() }
+                  .help("Cancel import")
+              }
               if !library.games.isEmpty {
                 Picker("View", selection: $list) {
                   Label("Grid", systemImage: "square.grid.2x2").tag(false)
@@ -296,6 +332,7 @@ struct PlaybackBar: View {
           if library.progress.active != nil {
             Divider()
             renderer
+            Button("Show Screenshots") { GameScreenshots.show() }
             Button("Copy Graphics Details") { library.copyGraphicsDetails() }
           }
         }
@@ -398,6 +435,7 @@ struct Welcome: View {
 }
 
 private struct GameTile: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let library: Library
   let game: Game
   let metrics: LibraryLayout
@@ -458,7 +496,12 @@ private struct GameTile: View {
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }
       .buttonStyle(.plain).help("Play \(game.name)").disabled(library.playing != nil)
-      .onHover { hovering = $0 }.animation(.easeOut(duration: 0.15), value: hovering)
+      .accessibilityLabel("Play \(game.name)")
+      .accessibilityValue(game.favorite ? "Favorite, \(game.format)" : game.format)
+      .accessibilityAction(named: "Locate Game") { library.locate(game) }
+      .accessibilityAction(named: "Change Cover") { chooseCover() }
+      .onHover { hovering = $0 }.animation(
+        reduceMotion ? nil : .easeOut(duration: 0.15), value: hovering)
       if list { heart }
     }
     .overlay(alignment: .bottomTrailing) { if !list { heart.padding(.bottom, 7 * textScale) } }
@@ -480,6 +523,7 @@ private struct GameTile: View {
         Button("Reset Cover", systemImage: "arrow.counterclockwise") { updateCover(nil) }
       }
       Divider()
+      Button("Locate Game…") { library.locate(game) }.disabled(library.playing != nil)
       Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([game.url]) }
       Divider()
       Button("Remove from Library") { library.remove(game) }.disabled(
@@ -508,6 +552,10 @@ private struct GameTile: View {
         .foregroundStyle(game.favorite ? Color.pink : .secondary)
         .frame(minWidth: 24 * textScale, minHeight: 24 * textScale)
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).help(game.favorite ? "Remove from Favorites" : "Add to Favorites")
+    }.buttonStyle(.plain)
+      .accessibilityLabel(
+        game.favorite ? "Remove \(game.name) from Favorites" : "Add \(game.name) to Favorites"
+      )
+      .help(game.favorite ? "Remove from Favorites" : "Add to Favorites")
   }
 }

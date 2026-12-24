@@ -111,7 +111,7 @@ struct BindingEditor: View {
                 )
               }
             } else if action == .shortcuts {
-              Text("Hold this button with another control to use in-game shortcuts.")
+              Text("Tap to open the pause menu. Hold with another control for shortcuts.")
             } else if listening == nil {
               Text("Either input activates this N64 button.")
             }

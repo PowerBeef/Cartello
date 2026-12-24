@@ -1,45 +1,152 @@
 #[cfg(feature = "netplay")]
 use crate::netplay;
 use crate::{device, ui};
+#[cfg(test)]
 use std::io::Read;
 use std::io::Write;
 
-// Serialize cartridge and state writes in request order. A session drains this
-// queue before tearing down the video overlay and exiting the player process.
-type WriteTask = Box<dyn FnOnce() + Send>;
+// Only transient writer state lives here. Never serialize retries in a game state.
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub fn replace_file(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let previous = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && !meta.permissions().readonly() => Some(meta.permissions()),
+        Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let (temp, mut file) = loop {
+        let name = format!(
+            ".cartello-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let temp = parent.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+        {
+            Ok(file) => break (temp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    struct Staging(PathBuf);
+    impl Drop for Staging {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let staging = Staging(temp);
+    write(&mut file)?;
+    if let Some(mode) = previous {
+        file.set_permissions(mode)?;
+    }
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&staging.0, path)?;
+    // Some filesystems don't support syncing a directory. The rename committed.
+    let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+    Ok(())
+}
+
+// One entry per failed destination, replaced only by a newer request for that
+// same cartridge, accessory or slot. Only the serial worker touches this map.
+#[derive(Default)]
+pub struct Pending(std::collections::BTreeMap<PathBuf, Vec<u8>>);
+
+impl Pending {
+    pub fn save(&mut self, path: PathBuf, data: Vec<u8>) -> bool {
+        if let Err(e) = replace_file(&path, |file| file.write_all(&data)) {
+            eprintln!("Save was not committed: {e}");
+            if self.0.is_empty() {
+                println!("CARTELLO_V1 SAVE pending");
+            }
+            self.0.insert(path, data);
+            false
+        } else {
+            if self.0.remove(&path).is_some() && self.0.is_empty() {
+                println!("CARTELLO_V1 SAVE recovered");
+            }
+            true
+        }
+    }
+
+    fn retry(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        self.0
+            .retain(|path, bytes| replace_file(path, |file| file.write_all(bytes)).is_err());
+        println!(
+            "CARTELLO_V1 SAVE {}",
+            if self.0.is_empty() {
+                "recovered"
+            } else {
+                "pending"
+            }
+        );
+    }
+}
+
+type WriteTask = Box<dyn FnOnce(&mut Pending) + Send>;
 
 #[derive(Default)]
 pub struct SaveWriter {
+    pending: Pending,
     worker: Option<(
         std::sync::mpsc::SyncSender<WriteTask>,
-        std::thread::JoinHandle<()>,
+        std::thread::JoinHandle<Pending>,
     )>,
 }
 
 impl SaveWriter {
-    pub fn enqueue(&mut self, write: impl FnOnce() + Send + 'static) {
+    pub fn enqueue(&mut self, write: impl FnOnce(&mut Pending) + Send + 'static) {
         let (sender, _) = self.worker.get_or_insert_with(|| {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<WriteTask>(4);
+            let mut pending = std::mem::take(&mut self.pending);
             let thread = std::thread::spawn(move || {
                 for write in receiver {
-                    write();
+                    write(&mut pending);
                 }
+                pending.retry();
+                pending
             });
             (sender, thread)
         });
         if let Err(error) = sender.send(Box::new(write)) {
-            // If the worker has exited, still persist this request.
-            error.0();
+            error.0(&mut self.pending);
         }
     }
 
-    pub fn finish(&mut self) {
+    pub fn retry(&mut self) {
+        self.enqueue(Pending::retry);
+    }
+
+    pub fn finish(&mut self) -> bool {
         if let Some((sender, thread)) = self.worker.take() {
             drop(sender);
-            if thread.join().is_err() {
-                eprintln!("Save worker stopped unexpectedly");
+            match thread.join() {
+                Ok(pending) => self.pending = pending,
+                Err(_) => {
+                    println!("CARTELLO_V1 SAVE failed");
+                    return false;
+                }
             }
+        } else {
+            self.pending.retry();
         }
+        self.pending.0.is_empty()
     }
 }
 
@@ -299,37 +406,32 @@ pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
     ));
 }
 
-pub fn load_saves(device: &mut device::Device) {
+fn previous(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    match std::fs::File::open(path) {
+        Ok(file) => crate::device::bounded_read(file, limit),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn load_saves(device: &mut device::Device) -> io::Result<()> {
     let owns_saves = device.owns_saves();
     let ui = &mut device.ui;
     let cic_seed = device.cart.cic_seed;
     if owns_saves {
-        let eep = std::fs::read(&ui.storage.paths.eep_file_path);
-        if let Ok(eep) = eep {
-            ui.storage.saves.eeprom.data = eep;
-        }
-        let sra = std::fs::read(&ui.storage.paths.sra_file_path);
-        if let Ok(sra) = sra {
-            ui.storage.saves.sram.data = sra;
-        }
-        let fla = std::fs::read(&ui.storage.paths.fla_file_path);
-        if let Ok(fla) = fla {
-            ui.storage.saves.flash.data = fla;
-        }
-        let mempak = std::fs::read(&ui.storage.paths.pak_file_path);
-        if let Ok(mempak) = mempak {
-            ui.storage.saves.mempak.data = mempak;
-        }
-        let sdcard = std::fs::read(&ui.storage.paths.sdcard_file_path);
-        if let Ok(sdcard) = sdcard {
-            ui.storage.saves.sdcard.data = sdcard;
-        }
-        let romsave = std::fs::read(&ui.storage.paths.romsave_file_path);
+        // Don't treat unreadable saves as first boot and later replace them with blanks.
+        let paths = &ui.storage.paths;
+        let saves = &mut ui.storage.saves;
+        saves.eeprom.data = previous(&paths.eep_file_path, 1024 * 1024)?;
+        saves.sram.data = previous(&paths.sra_file_path, 1024 * 1024)?;
+        saves.flash.data = previous(&paths.fla_file_path, 1024 * 1024)?;
+        saves.mempak.data = previous(&paths.pak_file_path, 1024 * 1024)?;
+        saves.sdcard.data = previous(&paths.sdcard_file_path, 256 * 1024 * 1024)?;
         if device::cart::rom::romsave_persists(cic_seed)
-            && let Ok(romsave) = romsave
-            && let Ok(romsave_data) = postcard::from_bytes(romsave.as_ref())
+            && let bytes = previous(&paths.romsave_file_path, 256 * 1024 * 1024)?
+            && !bytes.is_empty()
         {
-            ui.storage.saves.romsave.data = romsave_data;
+            saves.romsave.data = postcard::from_bytes(&bytes).map_err(io::Error::other)?;
         }
     }
 
@@ -381,6 +483,7 @@ pub fn load_saves(device: &mut device::Device) {
             }
         }
     }
+    Ok(())
 }
 
 pub fn format_saves(device: &mut device::Device) {
@@ -391,16 +494,26 @@ pub fn format_saves(device: &mut device::Device) {
 }
 
 pub fn decompress_file(input: &[u8], name: &str) -> Result<Vec<u8>, zip::result::ZipError> {
-    let mut decompressed_file = Vec::new();
-    {
-        if let Ok(mut reader) = zip::ZipArchive::new(std::io::Cursor::new(input))
-            && let Ok(mut file) = reader.by_name(name)
-            && file.read_to_end(&mut decompressed_file).is_ok()
-        {
-            return Ok(decompressed_file);
-        }
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(input))?;
+    if archive.len() > 16 {
+        return Err(zip::result::ZipError::FileNotFound);
     }
-    Err(zip::result::ZipError::FileNotFound)
+    let file = archive.by_name(name)?;
+    let limit = match name {
+        "rdp_state" | "ra_state" => 64,
+        "device" => 384,
+        _ => 256,
+    } * 1024
+        * 1024;
+    let size = file.size();
+    if size > limit {
+        return Err(io::Error::from(io::ErrorKind::InvalidData).into());
+    }
+    let bytes = device::bounded_read(file, size)?;
+    if size != bytes.len() as u64 {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    Ok(bytes)
 }
 
 pub fn compress_file(data: &[(&[u8], &str)]) -> Result<Vec<u8>, zip::result::ZipError> {
@@ -554,18 +667,22 @@ fn write_save(ui: &mut ui::Ui, save_type: SaveTypes) {
         }
         SaveTypes::Romsave => {
             save_path = ui.storage.paths.romsave_file_path.clone();
-            ui.storage.saves.romsave.write_pending = false;
             if let Ok(rom_save) = postcard::to_stdvec(&ui.storage.saves.romsave.data) {
                 save_data = rom_save;
+                ui.storage.saves.romsave.write_pending = false;
             } else {
-                eprintln!("Error serializing rom save data");
+                println!("CARTELLO_V1 SAVE failed");
                 return;
             };
         }
     }
-    ui.storage.writer.enqueue(move || {
-        if let Err(e) = std::fs::write(save_path, save_data) {
-            eprintln!("Error writing save: {}", e);
+    let show_message = ui.apple.is_some();
+    ui.storage.writer.enqueue(move |pending| {
+        if !pending.save(save_path, save_data) && show_message {
+            ui::video::onscreen_message(
+                "Save pending. Check disk space, then use Game > Retry Failed Saves.",
+                ui::video::MESSAGE_LENGTH_MESSAGE_SHORT,
+            );
         }
     });
 }
@@ -575,12 +692,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_replacement_and_retry_keep_the_last_good_bytes() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!(
+            "cartello-write-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut writer = SaveWriter::default();
+        for extension in ["mpk", "eep", "sra", "fla", "state0", "romsave", "img"] {
+            let path = dir.join(format!("fixture.{extension}"));
+            fs::write(&path, b"previous").unwrap();
+            for code in [io::ErrorKind::StorageFull, io::ErrorKind::Interrupted] {
+                let result = replace_file(&path, |file| {
+                    file.write_all(b"partial")?;
+                    Err(code.into())
+                });
+                assert_eq!(result.unwrap_err().kind(), code);
+                assert_eq!(fs::read(&path).unwrap(), b"previous");
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            }
+            let original = path.metadata().unwrap().permissions();
+            let mut readonly = original.clone();
+            readonly.set_readonly(true);
+            fs::set_permissions(&path, readonly).unwrap();
+            for n in 1..=3 {
+                let p = path.clone();
+                writer.enqueue(move |pending| {
+                    assert!(!pending.save(p, vec![n]));
+                });
+            }
+            assert!(!writer.finish());
+            assert_eq!(fs::read(&path).unwrap(), b"previous");
+            fs::set_permissions(&path, original).unwrap();
+            writer.retry();
+            assert!(writer.finish());
+            assert_eq!(fs::read(&path).unwrap(), [3]);
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn sc64_filesystem_round_trip_without_chrono() {
+        let mut disk = vec![0; device::cart::sc64::SDCARD_SIZE];
+        fatfs::format_volume(
+            io::Cursor::new(&mut disk),
+            fatfs::FormatVolumeOptions::new(),
+        )
+        .unwrap();
+        {
+            let fs = fatfs::FileSystem::new(io::Cursor::new(&mut disk), fatfs::FsOptions::new())
+                .unwrap();
+            fs.root_dir()
+                .create_file("SAVE.BIN")
+                .unwrap()
+                .write_all(b"SC64")
+                .unwrap();
+            fs.unmount().unwrap();
+        }
+        let fs =
+            fatfs::FileSystem::new(io::Cursor::new(&mut disk), fatfs::FsOptions::new()).unwrap();
+        let mut content = vec![];
+        fs.root_dir()
+            .open_file("SAVE.BIN")
+            .unwrap()
+            .read_to_end(&mut content)
+            .unwrap();
+        assert_eq!(content, b"SC64");
+        let entry = fs.root_dir().iter().next().unwrap().unwrap();
+        assert_eq!(entry.modified().date.year, 1980);
+    }
+
+    #[test]
     fn pending_writes_finish_in_order_before_exit() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut writer = SaveWriter::default();
         for n in 0..10 {
             let sender = tx.clone();
-            writer.enqueue(move || sender.send(n).unwrap());
+            writer.enqueue(move |_| sender.send(n).unwrap());
         }
         writer.finish();
         assert_eq!(

@@ -451,7 +451,7 @@ private struct ControlsGuide: View {
             ["Analog stick", "Arrow keys"], ["D-Pad", "W A S D"], ["C buttons", "I J K L"],
             ["A / B", "Left Shift / Left Control"], ["L / R", "X / C"], ["Z", "Z"],
             ["Start", "Return"], ["Change Pak", "Comma"], ["Save slot", "Option + 0–9"],
-            ["Rewind", "F6 when enabled"],
+            ["Pause menu", "Escape"], ["Rewind", "F6 when enabled"],
           ], id: \.first
         ) { row in
           GridRow {
@@ -462,7 +462,7 @@ private struct ControlsGuide: View {
       }
       Divider()
       Label("Gamepad shortcuts", systemImage: "gamecontroller").font(.headline)
-      Text("Hold the shortcut button (Options by default) and press an N64 button.")
+      Text("Tap the shortcut button to pause. Hold it and press an N64 button for these shortcuts.")
         .foregroundStyle(.secondary)
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 7) {
         ForEach(

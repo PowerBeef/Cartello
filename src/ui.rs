@@ -75,6 +75,7 @@ pub struct Video {
     pub frames: u32,
     pub fields: u32,
     pub sample_start: Option<std::time::Instant>,
+    pub(super) last_cursor_activity: Option<std::time::Instant>,
     pub graphics_failed: bool,
 }
 

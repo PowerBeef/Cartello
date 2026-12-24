@@ -11,8 +11,7 @@ mod simd {
 }
 use neon::_mm_setzero_si128;
 
-const N64_EXTENSIONS_UNCOMPRESSED: [&str; 8] =
-    ["n64", "v64", "z64", "bin", "N64", "V64", "Z64", "BIN"];
+const N64_EXTENSIONS_UNCOMPRESSED: [&str; 4] = ["n64", "v64", "z64", "bin"];
 
 use rand::{Rng, SeedableRng};
 
@@ -126,7 +125,7 @@ pub fn run_game(
     vi::init(device);
 
     ui::storage::init(&mut device.ui, &device.cart.rom);
-    ui::storage::load_saves(device);
+    ui::storage::load_saves(device).inspect_err(|_| println!("CARTELLO_V1 ERROR save-read"))?;
     ui::storage::format_saves(device);
 
     if !crate::hardcore_enabled() {
@@ -147,7 +146,9 @@ pub fn run_game(
     if !device.ui.video.graphics_failed {
         ui::storage::write_saves(device);
     }
-    device.ui.storage.writer.finish();
+    if !device.ui.storage.writer.finish() {
+        println!("CARTELLO_V1 SAVE failed");
+    }
 
     #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
@@ -242,61 +243,94 @@ mod rom_tests {
     }
 }
 
+const MAX_ROM: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+const MAX_ENTRIES: usize = 4096;
+
+pub fn bounded_read(reader: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+fn rom_member(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        N64_EXTENSIONS_UNCOMPRESSED
+            .iter()
+            .any(|s| ext.eq_ignore_ascii_case(s))
+    })
+}
+
+fn member(reader: impl Read, size: u64) -> std::io::Result<Vec<u8>> {
+    if !(4096..=MAX_ROM).contains(&size) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let data = bounded_read(reader, size)?;
+    if data.len() as u64 != size {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(data)
+}
+
 pub fn get_rom_contents(file_path: &std::path::Path) -> Option<Vec<u8>> {
-    let mut contents = vec![];
-    if file_path
-        .extension()
-        .unwrap_or_default()
-        .eq_ignore_ascii_case("zip")
-    {
-        let zip_file = std::fs::File::open(file_path).ok()?;
-        let mut archive = zip::ZipArchive::new(zip_file).ok()?;
+    let input = std::fs::File::open(file_path).ok()?;
+    let info = input.metadata().ok()?;
+    if !info.is_file() || info.len() > MAX_ARCHIVE {
+        return None;
+    }
+    let extension = file_path.extension().unwrap_or_default();
+    if extension.eq_ignore_ascii_case("zip") {
+        let mut archive = zip::ZipArchive::new(input).ok()?;
+        if archive.len() > MAX_ENTRIES {
+            return None;
+        }
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i).ok()?;
-            if let Some(extension) = file
-                .enclosed_name()
-                .as_deref()
-                .and_then(std::path::Path::extension)
-                && N64_EXTENSIONS_UNCOMPRESSED.contains(&extension.to_str().unwrap_or_default())
-            {
-                file.read_to_end(&mut contents).ok()?;
-                break;
+            let file = archive.by_index(i).ok()?;
+            if file.is_file() && file.enclosed_name().as_deref().is_some_and(rom_member) {
+                let size = file.size();
+                return swap_rom(member(file, size).ok()?);
             }
         }
-    } else if file_path
-        .extension()
-        .unwrap_or_default()
-        .eq_ignore_ascii_case("7z")
-    {
-        let sevenz_file = std::fs::File::open(file_path).ok()?;
+        None
+    } else if extension.eq_ignore_ascii_case("7z") {
+        use sevenz_rust2::{ArchiveReader, EntryDecision, Password};
         let mut archive =
-            sevenz_rust2::ArchiveReader::new(sevenz_file, sevenz_rust2::Password::empty()).ok()?;
-
-        let mut found = false;
+            ArchiveReader::new_with_memory_limit(input, Password::empty(), 256 * 1024).ok()?;
+        if archive.archive().files.len() > MAX_ENTRIES {
+            return None;
+        }
+        let mut budget = MAX_ARCHIVE;
+        let mut selected = None;
         archive
-            .for_each_entries(
-                &mut |entry: &sevenz_rust2::ArchiveEntry, reader: &mut dyn std::io::Read| {
-                    if !found
-                        && let Some(extension) = std::path::PathBuf::from(entry.name()).extension()
-                        && N64_EXTENSIONS_UNCOMPRESSED
-                            .contains(&extension.to_str().unwrap_or_default())
-                    {
-                        reader.read_to_end(&mut contents)?;
-                        found = true;
-                    } else {
-                        //skip other files
-                        std::io::copy(reader, &mut std::io::sink())?;
-                    }
-                    Ok(true)
-                },
-            )
+            .for_each_entries_with_decision(|entry, reader| {
+                budget = budget
+                    .checked_sub(entry.size())
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+                if !entry.is_directory() && rom_member(std::path::Path::new(entry.name())) {
+                    selected = Some(member(reader, entry.size())?);
+                    return Ok(EntryDecision::Stop);
+                }
+                Ok(EntryDecision::Continue)
+            })
             .ok()?;
+        swap_rom(selected?)
     } else {
-        let mut file = std::fs::File::open(file_path).ok()?;
-        file.read_to_end(&mut contents).ok()?;
+        swap_rom(member(input, info.len()).ok()?)
     }
+}
 
-    swap_rom(contents)
+#[test]
+fn bounded_inputs_reject_bad_lengths_and_accept_mixed_case() {
+    assert!(bounded_read(&[1u8; 4][..], 3).is_err());
+    assert_eq!(bounded_read(&[1u8; 4][..], 4).unwrap(), [1; 4]);
+    assert!(member(std::io::empty(), MAX_ROM + 1).is_err());
+    assert!(member(&[0u8; 4095][..], 4096).is_err());
+    assert!(rom_member(std::path::Path::new("Folder/Test.z64")));
+    assert!(rom_member(std::path::Path::new("Folder/Test.BiN")));
+    assert!(!rom_member(std::path::Path::new("file.z64.bak")));
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

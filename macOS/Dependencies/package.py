@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+import notices
+
 HERE = Path(__file__).resolve().parent
 RUNTIME = HERE.parents[1] / "target/vulkan/runtime"
 LIBS = {"libvulkan.1.dylib", "libvulkan_kosmickrisp.dylib", "libSPIRV-Tools.dylib"}
@@ -62,6 +64,7 @@ def stage(contents):
     for name in ("Vulkan.lock.json", "build.json"):
         shutil.copyfile(RUNTIME / name, contents / "Resources" / name)
     shutil.copytree(RUNTIME / "Licenses", contents / "Resources/Licenses")
+    notices.apply(contents / "Resources/Licenses", check=False)
 
 
 def audit(contents, variant):
@@ -98,6 +101,7 @@ def audit(contents, variant):
         for name in ("Cartello", "CartelloPlayer"):
             require(b"moltenvk" not in (contents / "MacOS" / name).read_bytes().lower(),
                     f"Internal driver selection in public {name}")
+    notices.apply(contents / "Resources/Licenses", check=True)
     require((contents / "Resources/LICENSE.txt").is_file(), "Missing license")
     require((contents / "Resources/Controller.svg").is_file(), "Missing controller artwork")
     for name in ("FrontCovers.json", "Licenses/CoverCredits.txt"):
@@ -120,6 +124,11 @@ def audit(contents, variant):
                  contents / "MacOS/CartelloPlayer"]:
         require(not path.is_symlink() and "arm64" in read("lipo", "-archs", path).split(),
                 f"Unsafe or incompatible binary {path}")
+        if variant == "user":
+            binary = path.read_bytes()
+            require(not any(token in binary for token in
+                            (b"/Users/", b"/var/folders/", os.fsencode(HERE.parents[1]))),
+                    f"Private build path in {path.name}")
         build = read("vtool", "-arch", "arm64", "-show-build", path)
         minos = re.search(r"minos (\d+)\.(\d+)", build)
         require(minos and tuple(map(int, minos.groups())) <= (27, 0), f"Unsupported minimum OS {path}")

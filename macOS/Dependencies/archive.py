@@ -28,10 +28,14 @@ def archive():
     audit(contents, "user")
     require({f.name for f in (contents / "MacOS").iterdir()} == {"Cartello", "CartelloPlayer"},
             "Unexpected file in the executable directory")
+    private = {".z64", ".n64", ".v64", ".bin", ".zip", ".7z", ".sra", ".eep", ".mpk",
+               ".fla", ".img", ".romsave", ".sav", ".dsym", ".png", ".jpg", ".jpeg",
+               ".p12", ".key", ".mobileprovision", ".pem", ".ips", ".trace"}
     for path in app.rglob("*"):
-        require(not path.is_symlink() and path.suffix.lower() not in
-                {".z64", ".n64", ".v64", ".bin", ".zip", ".7z", ".sra", ".eep", ".mpk", ".fla"}
-                and not path.suffix.lower().startswith(".state"), "Unexpected bundle content")
+        suffix = path.suffix.lower()
+        require(not path.is_symlink() and suffix not in private and not suffix.startswith(".state")
+                and path.name not in {"Library.json", "Library.access.json", "portable_data"},
+                "Unexpected bundle content")
     with TemporaryDirectory(dir=target) as tmp:
         folder = Path(tmp)
         output = folder / (name + ".zip")
@@ -54,10 +58,13 @@ def archive():
                        rust=read("rustc", "--version").strip(), cargo_lock=fingerprint(ROOT / "Cargo.lock"),
                        core=record, binaries={p.name: fingerprint(p) for p in binary_paths},
                        archive=output.name, sha256=fingerprint(output))
+        checksum = folder / (output.name + ".sha256")
+        checksum.write_text(details["sha256"] + "  " + output.name + "\n")
         report = folder / (name + ".json")
         report.write_text(json.dumps(details, indent=2) + "\n")
         output.replace(target / output.name)
         report.replace(target / report.name)
+        checksum.replace(target / checksum.name)
         print("Verified", target / output.name, details["sha256"])
 
 

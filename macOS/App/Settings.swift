@@ -2,7 +2,7 @@ import SwiftUI
 
 struct Preferences: View {
   @Bindable var library: Library
-  @AppStorage(CoverPreferences.downloads) private var automaticCovers = true
+  @AppStorage(CoverPreferences.downloads) private var automaticCovers = false
 
   #if CARTELLO_INTERNAL
     static let idealSize = CGSize(width: 530, height: 876)
@@ -29,6 +29,10 @@ struct Preferences: View {
         }
       #endif
       Section("Display") {
+        Toggle("Start games in full screen", isOn: $library.settings.fullscreen)
+          .help(
+            "Press ⌥Return to switch modes during play. The pointer hides after three seconds of inactivity in full screen."
+          )
         AdaptiveField("Internal resolution") {
           Picker("Internal resolution", selection: $library.settings.upscale) {
             ForEach([1, 2, 4, 8], id: \.self) { scale in
@@ -42,7 +46,6 @@ struct Preferences: View {
           library.settings.upscale == 1)
         Toggle("CRT filter", isOn: $library.settings.crt)
         Toggle("Widescreen", isOn: $library.settings.widescreen)
-        Toggle("Start in full screen", isOn: $library.settings.fullscreen)
       }
       Section {
         AdaptiveField("Volume") {
@@ -69,7 +72,7 @@ struct Preferences: View {
         Text("Library")
       } footer: {
         Text(
-          "Cartello requests front covers from [n64-tools](https://github.com/n64-tools/n64-flashcart-menu-metadata) by cartridge code. Game files and filenames stay on this Mac."
+          "When enabled, Cartello requests front covers from [n64-tools](https://github.com/n64-tools/n64-flashcart-menu-metadata) through GitHub using your game code and region. Game files and filenames stay on this Mac."
         )
         .fixedSize(horizontal: false, vertical: true)
       }

@@ -17,7 +17,6 @@ typedef struct {
   uint32_t *DPC_STATUS_REG;
   bool PAL;
   bool widescreen;
-  bool fullscreen;
   bool vsync;
   bool integer_scaling;
   uint32_t upscale;
@@ -39,6 +38,9 @@ typedef struct {
   bool increase_input_delay;
   bool paused;
   bool frame_advance;
+  bool mouse_moved;
+  bool frame_rate;
+  uint32_t menu_key;
   uint32_t save_state_slot;
 } CALL_BACK;
 
@@ -57,6 +59,8 @@ void rdp_set_vi_register(uint32_t reg, uint32_t value);
 bool rdp_update_screen();
 void rdp_render_frame();
 CALL_BACK rdp_check_callback();
+CALL_BACK rdp_peek_callback();
+bool rdp_capture(void (*receive)(const uint8_t *, uint32_t, uint32_t));
 uint64_t rdp_process_commands(uint64_t now);
 void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count);
 void rdp_idle();

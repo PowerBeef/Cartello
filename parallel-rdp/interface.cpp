@@ -74,6 +74,8 @@ enum user_event_codes {
   USER_EVENT_LOAD_REWIND = 5,
   USER_EVENT_PAUSE = 6,
   USER_EVENT_FPS = 7,
+  USER_EVENT_PREVIOUS_SLOT = 10,
+  USER_EVENT_NEXT_SLOT = 11,
 };
 
 typedef struct {
@@ -294,7 +296,9 @@ static std::map<uint32_t, std::string> leaderboard_trackers;
 static bool display_challenge_indicator;
 #endif
 
-static bool display_fps;
+// The VI already retains its previous scanout. Hold a reference for an
+// on-demand copy, without a GPU readback or a fence in normal gameplay.
+static Vulkan::ImageHandle game_image;
 static Vulkan::ImageHandle fps_image;
 
 typedef struct {
@@ -326,20 +330,40 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
                       overlay_font_size *
                           SDL_GetWindowDisplayScale(window));
     }
-  } else if (event->type == SDL_EVENT_WINDOW_MINIMIZED) {
-    callback.paused = true;
+  } else if (event->type == SDL_EVENT_MOUSE_MOTION) {
+    callback.mouse_moved = true;
   } else if (event->type == SDL_EVENT_WINDOW_RESTORED) {
-    callback.paused = false;
     if (callback.emu_running) {
       wsi_platform->do_resize();
     }
-  } else if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
+  } else if (event->type == SDL_EVENT_KEY_DOWN) {
+    // Match MenuInput in the player. Only repeat navigation, never an action.
+    if (callback.paused && !(event->key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT))) {
+      switch (event->key.scancode) {
+      case SDL_SCANCODE_UP: callback.menu_key = 1; return 0;
+      case SDL_SCANCODE_DOWN: callback.menu_key = 2; return 0;
+      case SDL_SCANCODE_LEFT: callback.menu_key = 3; return 0;
+      case SDL_SCANCODE_RIGHT: callback.menu_key = 4; return 0;
+      case SDL_SCANCODE_SPACE:
+      case SDL_SCANCODE_KP_ENTER:
+      case SDL_SCANCODE_RETURN:
+        if (!event->key.repeat) callback.menu_key = 5;
+        return 0;
+      case SDL_SCANCODE_AC_BACK:
+      case SDL_SCANCODE_ESCAPE:
+        if (!event->key.repeat) callback.menu_key = 6;
+        return 0;
+      default: break;
+      }
+    }
+    if (event->key.repeat)
+      return 0;
     SDL_Event user_event;
     switch (event->key.scancode) {
     case SDL_SCANCODE_RETURN:
       if (event->key.mod & SDL_KMOD_ALT) {
-        gfx_info.fullscreen = !gfx_info.fullscreen;
-        SDL_SetWindowFullscreen(window, gfx_info.fullscreen);
+        const bool fullscreen = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+        SDL_SetWindowFullscreen(window, !fullscreen);
       }
       break;
     case SDL_SCANCODE_F:
@@ -357,15 +381,10 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
       break;
     case SDL_SCANCODE_AC_BACK:
     case SDL_SCANCODE_ESCAPE:
-      if (gfx_info.fullscreen) {
-        SDL_zero(user_event);
-        user_event.type = SDL_EVENT_USER;
-        user_event.user.code = USER_EVENT_EXIT_GAME;
-        SDL_PushEvent(&user_event);
-      }
+      callback.paused = true;
       break;
     case SDL_SCANCODE_F1:
-      display_fps = !display_fps;
+      callback.frame_rate = !callback.frame_rate;
       break;
     case SDL_SCANCODE_F4:
       crop_letterbox = !crop_letterbox;
@@ -453,11 +472,17 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
     case USER_EVENT_LOAD_STATE:
       callback.load_state = true;
       break;
+    case USER_EVENT_PREVIOUS_SLOT:
+      callback.save_state_slot = (callback.save_state_slot + 9) % 10;
+      break;
+    case USER_EVENT_NEXT_SLOT:
+      callback.save_state_slot = (callback.save_state_slot + 1) % 10;
+      break;
     case USER_EVENT_PAUSE:
       callback.paused = !callback.paused;
       break;
     case USER_EVENT_FPS:
-      display_fps = !display_fps;
+      callback.frame_rate = !callback.frame_rate;
       break;
     case USER_EVENT_EXIT_GAME:
       callback.paused = false;
@@ -804,8 +829,9 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
   achievement_challenge_indicator_image = Vulkan::ImageHandle();
   achievement_progress_indicator_image = Vulkan::ImageHandle();
 #endif
+  game_image.reset();
   fps_image = Vulkan::ImageHandle();
-  display_fps = false;
+  callback.frame_rate = false;
   return nullptr;
 }
 
@@ -827,7 +853,7 @@ void rdp_close() {
     printf("CARTELLO_V1 WAITS %llu\n", (unsigned long long)rdram_waits);
     fflush(stdout);
   }
-  display_fps = false;
+  callback.frame_rate = false;
 
   g_tmem = nullptr;
   g_hidden_rdram = nullptr;
@@ -837,6 +863,7 @@ void rdp_close() {
   achievement_challenge_indicator_image = Vulkan::ImageHandle();
   achievement_progress_indicator_image = Vulkan::ImageHandle();
 #endif
+  game_image.reset();
   fps_image = Vulkan::ImageHandle();
 
   if (message_font) {
@@ -992,6 +1019,7 @@ static void render_frame(Vulkan::Device &device) {
     image = processor->scanout(options);
   }
   valid_scanout = bool(image);
+  game_image = image;
 
   Vulkan::ResourceLayout vertex_layout = {};
   Vulkan::ResourceLayout fragment_layout = {};
@@ -1070,7 +1098,7 @@ static void render_frame(Vulkan::Device &device) {
 #endif
     }
 
-    if (messages.empty() && display_fps && fps_image) {
+    if (messages.empty() && callback.frame_rate && fps_image) {
       draw_fps(cmd, vp);
     }
 
@@ -1139,6 +1167,40 @@ bool rdp_update_screen() {
   return true;
 }
 
+bool rdp_capture(void (*receive)(const uint8_t *, uint32_t, uint32_t)) {
+  if (!graphics_ready || !game_image || !receive ||
+      game_image->get_format() != VK_FORMAT_R8G8B8A8_UNORM)
+    return false;
+  try {
+    auto &device = wsi->get_device();
+    auto cmd = device.request_command_buffer();
+    auto sample = AppleReadback::capture(device, *cmd, *game_image,
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!sample.buffer) {
+      device.submit(cmd);
+      return false;
+    }
+    cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    Vulkan::Fence fence;
+    device.submit(cmd, &fence);
+    if (!fence)
+      return false;
+    fence->wait();
+    auto *rgba = static_cast<const uint8_t *>(
+        device.map_host_buffer(*sample.buffer, MEMORY_ACCESS_READ_BIT));
+    if (!rgba)
+      return false;
+    receive(rgba, sample.width, sample.height);
+    device.unmap_host_buffer(*sample.buffer, MEMORY_ACCESS_READ_BIT);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+CALL_BACK rdp_peek_callback() { return callback; }
+
 CALL_BACK rdp_check_callback() {
   CALL_BACK return_value = callback;
   callback.save_state = false;
@@ -1150,6 +1212,8 @@ CALL_BACK rdp_check_callback() {
   callback.decrease_input_delay = false;
   callback.increase_input_delay = false;
   callback.frame_advance = false;
+  callback.mouse_moved = false;
+  callback.menu_key = 0;
   return return_value;
 }
 
@@ -1540,7 +1604,7 @@ static void rdp_set_fps_callback(void *userdata) {
 }
 
 void rdp_set_fps(uint32_t fps, uint32_t vis) {
-  if (display_fps) {
+  if (callback.frame_rate) {
     FPS_DATA *data = new FPS_DATA;
     data->fps = fps;
     data->vis = vis;

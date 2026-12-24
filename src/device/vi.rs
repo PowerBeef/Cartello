@@ -222,7 +222,8 @@ pub fn update_screen(device: &mut device::Device) {
         device.netplay.as_mut().unwrap().inputs = crate::netplay::process_requests(device);
         return;
     }
-    if paused {
+    // Stop at a boundary that can be saved exactly as displayed.
+    if paused && device.cpu.running && savestates::can_save(device) {
         if crate::hardcore_enabled() {
             ui::video::onscreen_message(
                 "Cannot pause in RA hardcore mode",
@@ -230,7 +231,7 @@ pub fn update_screen(device: &mut device::Device) {
             );
         } else {
             let seconds = frame_time(device);
-            ui::video::pause_loop(&mut device.ui, seconds);
+            ui::video::pause_loop(device, seconds);
             reset_pace_deadline(device);
         }
     }

@@ -1,6 +1,6 @@
 use crate::device;
 
-use std::io::{Read, Write};
+use std::io::Write;
 const MBC3_RTC_SECONDS: usize = 0;
 const MBC3_RTC_MINUTES: usize = 1;
 const MBC3_RTC_HOURS: usize = 2;
@@ -74,11 +74,7 @@ enum CartType {
 }
 
 pub fn read_file(path: &str) -> Option<Vec<u8>> {
-    let mut file = std::fs::File::open(path).ok()?;
-
-    let mut contents = vec![];
-    file.read_to_end(&mut contents).ok()?;
-    Some(contents)
+    crate::device::bounded_read(std::fs::File::open(path).ok()?, 16 * 1024 * 1024).ok()
 }
 
 pub fn init(gb_cart: &mut device::controller::gbcart::GbCart, rom: &[u8], ram: &[u8]) {
@@ -163,32 +159,21 @@ pub fn save(
 ) {
     update_rtc_regs(gb_cart, elapsed_time);
 
-    if let Ok(file) = std::fs::File::create(ram_path) {
-        let mut f = std::io::BufWriter::new(file);
-        f.write_all(&gb_cart.ram).unwrap();
+    if let Err(err) = crate::ui::storage::replace_file(std::path::Path::new(ram_path), |f| {
+        f.write_all(&gb_cart.ram)?;
 
         if gb_cart.cart_type() == CartType::MBC3RamBattRtc {
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_SECONDS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_MINUTES] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_HOURS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_L] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_H] as u32).to_le_bytes())
-                .unwrap();
+            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_SECONDS] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_MINUTES] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_HOURS] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_L] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_H] as u32).to_le_bytes())?;
 
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_SECONDS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_MINUTES] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_HOURS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_L] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_H] as u32).to_le_bytes())
-                .unwrap();
+            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_SECONDS] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_MINUTES] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_HOURS] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_L] as u32).to_le_bytes())?;
+            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_H] as u32).to_le_bytes())?;
 
             // rtc_regs are now in sync with rtc_base_time + elapsed_time. Emulated time can
             // run ahead of real time (fast forward). Clamp to now.
@@ -197,12 +182,12 @@ pub fn save(
                 .unwrap()
                 .as_secs() as i64;
             let timestamp = (gb_cart.rtc_base_time + elapsed_time).min(now);
-            f.write_all(&timestamp.to_le_bytes()).unwrap();
-
-            f.flush().unwrap();
+            f.write_all(&timestamp.to_le_bytes())?;
         }
-    } else {
-        eprintln!("Error saving TransferPak RAM to {ram_path}");
+        Ok(())
+    }) {
+        eprintln!("Transfer Pak save failed: {err}");
+        println!("CARTELLO_V1 SAVE failed");
     }
 }
 

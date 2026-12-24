@@ -25,3 +25,11 @@ Cartello indexes only the `boxart_front.png` paths published by [n64-tools N64 F
 ## Controller illustration
 
 The [controller artwork](macOS/App/Controller.svg) was drawn for Cartello using Evan-Amos’s public-domain [front view](https://commons.wikimedia.org/wiki/File:Nintendo-64-Controller-Gray-Flat.jpg) and [rear view](https://commons.wikimedia.org/wiki/File:N64-Controller-Gray-Back.jpg) as visual references. The photos are not bundled.
+
+## Public app notices
+
+[Roboto Mono](https://github.com/googlefonts/RobotoMono) is embedded under the [SIL Open Font License 1.1](data/ui/RobotoMono-OFL.txt). The public app includes the ParaLLEl-RDP and sse2neon licenses. Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.
+
+[Notice generation](macOS/Dependencies/notices.py) reads the public Apple silicon dependency graph from the locked Cargo sources, collects Rust package notices and includes the upstream SDL, SDL_ttf, FreeType and Zstandard license texts. The package audit compares these notices byte-for-byte to the inputs. The [cheat catalog](data/cheats.json) came through Gopher64 history in commits `8f6c6f1`, `7b400a0` and `6c6d0f3`. The project icon was supplied for Cartello and added in `69888f1`. These provenance notes do not establish third-party rights. Review distribution permissions before publishing.
+
+The public build uses postcard’s standard-library backend without heapless and fatfs with std and alloc. The emulator uses fatfs to format empty SC64 media. Without chrono, a file created by the library uses the minimum FAT date of 1980-01-01. Existing disk images are read as bytes. Cartello does not rewrite their timestamps as a migration step.

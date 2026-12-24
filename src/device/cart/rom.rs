@@ -138,10 +138,13 @@ pub fn init(device: &mut device::Device, rom_file: &[u8]) {
 
     device.ui.game_hash = calculate_hash(&device.cart.rom);
 
-    device.ui.game_id = String::from_utf8(device.cart.rom[0x3B..0x3E].to_vec()).unwrap();
-    if device.ui.game_id.contains('\0') {
-        device.ui.game_id = String::from("UNK");
-    }
+    // Unlicensed games may lack a product code. A fallback save prefix must
+    // remain one filename component even when the header is malformed.
+    device.ui.game_id = std::str::from_utf8(&device.cart.rom[0x3B..0x3E])
+        .ok()
+        .filter(|id| !id.contains(['\0', '/', '\\']))
+        .unwrap_or("UNK")
+        .to_owned();
 
     device::cart::patches::apply(device);
 }
