@@ -106,13 +106,21 @@ The [pinned timing guest](https://github.com/thelemmy/nemu64-test/blob/4e5d72c75
 
 **States.** Pending register dependencies, forwarding, prefetched bytes and write deadlines are transient. Cloning the running device retains them. Disk loads start with empty transient state so the existing serialized layout remains readable in both directions. An immediate instruction-level replay across a disk restore can differ within that short window.
 
-### Two outstanding CP0 hazard assertions
+### CP0 hazards and timer state
 
-The unmodified `cop0hazard` guest improved from 0/5 to **3/5**. The remaining failures are `SoftwareInterrupt1 (enabled, hazard)` and `SoftwareInterrupt12 (enable and disable after one nop)`. Both compare the full Cause register. Cartello reports `0x8100`, while the guest expects `0x0100`.
+The [pinned guest](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/Cargo.toml) enables the base tests by default. Adding `--features cop0hazard` passes **5/5 hazards and 4,689/4,689 base cases**. The [combined fingerprint](../../macOS/Tests/nemu-base-cop0hazard.json) records the image, ordered names and section counts. The previous player produced the same result. The difference comes from test setup.
 
-1. The boot code programs Compare to zero. The [Count forwarding test](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/cop0/mod.rs) runs Count across zero and then restores Count. The emulator records a pending timer interrupt in IP7.
-2. The following [software interrupt tests](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/exception_instructions/mod.rs) enable IP0. The IP7 mask prevents timer delivery while the pending bit remains visible. See the [VR4300 timer interrupt description](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=354).
-3. A separate local diagnostic acknowledged the timer with `crate::cop0::set_compare(crate::cop0::compare())` at the end of `CountHazards::run`. All five cases then passed, including both EPC checks. The pinned input is unchanged. Capture Cause on console immediately before and after the Count restore to resolve the discrepancy. Keep both failures visible until that check.
+| Configuration | Timer state before the software interrupt | Result |
+| --- | --- | --- |
+| Upstream base plus hazards | The [test order](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/testlist.rs) puts the [Compare tests](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/cop0/compare.rs) after Count wrap. They write Compare and clear IP7. | 5/5 |
+| Original standalone hazards | Compare stays at zero. Count wraps and IP7 stays pending after Count is restored. | 3/5 |
+| Standalone diagnostic with a Compare acknowledgment | Rewriting Compare to its existing value clears IP7 before the next test. | 5/5 |
+
+The [Count forwarding test](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/cop0/mod.rs) writes values up to `0xffffffff`. A diagnostic trace showed Cause bit 15 still set after restoring Count. The [VR4300 timer](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=354) sets IP7 on equality. A [Compare write](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=165) acknowledges it. Only IP0 and IP1 are software-writable in [Cause](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=171). Masking the timer blocks delivery while leaving the pending bit visible.
+
+The [software interrupt tests](https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/exception_instructions/mod.rs) check the entire Cause register. In the standalone guest, `SoftwareInterrupt1 (enabled, hazard)` and `SoftwareInterrupt12 (enable and disable after one nop)` read `0x8100` instead of `0x0100`. Both exact EPC checks pass when the timer is acknowledged. The [native regression](../../src/device/cop0.rs) executes both timer states and checks immediate cancellation and delivery after a NOP. The two images built by Cartello use unmodified upstream sources. These are emulator results. A physical console capture of Cause across the Count restore would independently verify the sequence.
+
+To reproduce the standalone fix separately, apply the [Count cleanup patch](nemu-count-hazards.patch) to a **disposable copy** of the pinned guest. It checks whether IP7 was already pending on entry. After restoring Count, it acknowledges only a newly observed timer request by writing the same Compare value. All assertions and the timed assembly stay unchanged. This diagnostic passes 5/5. Keep it separate from the unmodified regression images and their fingerprints.
 
 ## Cache, RDRAM and clocks
 

@@ -145,7 +145,7 @@ fn append_samples(out: &mut Vec<i16>, rdram: &[u8], address: usize, length: usiz
     // Each native RDRAM word holds right then left in little-endian byte order.
     // AI addresses and lengths are aligned. Unmapped words read as silence.
     let source = rdram.get(address..).unwrap_or_default();
-    let words = source[..source.len().min(length)].chunks_exact(BYTES_PER_FRAME);
+    let (words, _) = source[..source.len().min(length)].as_chunks::<BYTES_PER_FRAME>();
     let samples = length / BYTES_PER_FRAME * 2;
     let end = out.len() + samples;
     out.reserve(samples);

@@ -1,0 +1,18 @@
+--- a/src/tests/cop0/mod.rs
++++ b/src/tests/cop0/mod.rs
+@@ -1409,4 +1409,5 @@
+
+     fn run(&self, _value: &Box<dyn Any>) -> Result<(), String> {
++        let timer_was_pending = cop0::cause().interrupt_compare();
+         for count_value in [0, 100, 0x1234, 0x8000000, 0xFFFFFFFC, 0xFFFFFFFF] {
+             let backup_count = count();
+@@ -1444,4 +1445,9 @@
+                 set_count(backup_count);
+             }
++            // Count can wrap through Compare. Restoring Count leaves IP7 pending.
++            // Acknowledge a new timer request before the software interrupt tests.
++            if !timer_was_pending && cop0::cause().interrupt_compare() {
++                cop0::set_compare(cop0::compare());
++            }
+
+             soft_assert_eq(out0, count_value + 0, "First readback")?;

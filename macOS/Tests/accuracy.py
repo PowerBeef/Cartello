@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / 'target/lab'
 PUBLIC = ROOT / 'target/Cartello.app'
 CATEGORIES = {'base': 'Base', 'timing': 'Timing', 'cycle': 'Cycle', 'cop0hazard': 'CP0-hazards'}
+CP0_WITH_BASE = 'base-cop0hazard'
 CASES = {'rdp': ['fill-16', 'fill-32', 'tex-rect', 'interpolation-depth',
                  'interpolation-color-texture-perspective', 'interpolation-color-depth-aa-cvg-times-alpha',
                  'texture-load-tile-16', 'fill-16-interlace'],
@@ -26,29 +27,41 @@ def parse(text, group):
     if 'Exception storm detected' in text or 'no tests were executed' in text:
         raise ValueError('Guest aborted or executed no tests')
     headers = re.findall(r'^n64-systemtest (\S+) \(base=(\d) timing=(\d) cycle=(\d) cp0-hazards=(\d)\)$', text, re.M)
-    if len(headers) != 1 or headers[0][1:] != tuple(str(int(group == key)) for key in CATEGORIES):
+    groups = ('base', 'cop0hazard') if group == CP0_WITH_BASE else (group,)
+    if len(headers) != 1 or headers[0][1:] != tuple(str(int(key in groups)) for key in CATEGORIES):
         raise ValueError('Missing, duplicated or mismatched suite banner')
     counts = re.findall(r'(\S+): Failed (\d+) of (\d+) tests \(\d+% success rate\)', text)
     names = re.findall(r'^Running (.+?)\.\.\.$', text, re.M)
-    if (len(counts) != 1 or counts[0][0] != CATEGORIES.get(group, 'Base')
+    if ([row[0] for row in counts] != [CATEGORIES.get(key, 'Base') for key in groups]
             or not names or text.count('Slowest tests:') != 1 or not text.endswith('\n')):
         raise ValueError('Incomplete or unexpected guest summary')
-    failed, total = map(int, counts[0][1:])
+    sections = {label: dict(failed=int(errors), total=int(size)) for label, errors, size in counts}
+    if any(c['failed'] > c['total'] or c['total'] == 0 for c in sections.values()):
+        raise ValueError('Invalid guest section counts')
+    failed = sum(c['failed'] for c in sections.values())
+    total = sum(c['total'] for c in sections.values())
     # One named test can have thousands of values. Include the value descriptor
     # in the identity and count repeated failures without storing guest logs.
     faults = re.findall(r"^Test '(.+?)'([^\n]*?) failed(?: with (?:unknown )?exception)?:", text, re.M)
-    if total <= 0 or total < failed or len(faults) != failed:
+    if len(faults) != failed:
         raise ValueError(f'Inconsistent guest counts ({len(faults)} failures reported, expected {failed}/{total})')
     identities = collections.Counter(hashlib.sha256(json.dumps(pair).encode()).hexdigest() for pair in faults)
-    return dict(version=headers[0][0], group=group, total=total, failed=failed,
-                names_digest=hashlib.sha256(json.dumps(names).encode()).hexdigest(),
-                failures=identities, by_test=collections.Counter(name for name, _ in faults))
+    result = dict(version=headers[0][0], group=group, total=total, failed=failed,
+                  names_digest=hashlib.sha256(json.dumps(names).encode()).hexdigest(),
+                  failures=identities, by_test=collections.Counter(name for name, _ in faults))
+    if group == CP0_WITH_BASE:
+        result['sections'] = sections
+    return result
 
 
 def compare(before, after):
     for key in ('group', 'version', 'revision', 'sha256', 'total', 'names_digest'):
         if before[key] != after[key]:
             raise ValueError('Different suite inputs or test manifest: ' + key)
+    if after['group'] == CP0_WITH_BASE:
+        for label in ('Base', 'CP0-hazards'):
+            if before['sections'][label]['total'] != after['sections'][label]['total']:
+                raise ValueError('Different guest section totals')
     if 'failure_digest' in before:
         digest = hashlib.sha256(json.dumps(after['failures'], sort_keys=True).encode()).hexdigest()
         if before['failed'] != after['failed'] or digest != before['failure_digest']:
@@ -58,6 +71,8 @@ def compare(before, after):
 
 
 def guest(group, app, timeout):
+    if group == CP0_WITH_BASE and not all((LAB / f'{group}.{ext}').is_file() for ext in ('json', 'z64')):
+        raise ValueError('Build both COP0 guests with python3 -B macOS/Tools/setup.py cop0hazard')
     metadata = json.loads((LAB / f'{group}.json').read_text())
     game = LAB / f'{group}.z64'
     if (metadata['group'] != group or metadata['revision'] != '4e5d72c7503639f60bd2d6268d6b09d7ee2f045b'
@@ -123,6 +138,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('group', choices=[*CATEGORIES, 'conformance', 'vmulf_stress_test',
                         'vmacu_stress_test', 'vrcp32_stress_test', 'vrsq32_stress_test', 'cop1_stress_test'])
+    parser.add_argument('--standalone', action='store_true',
+                        help='Run the original hazard-only guest without the base Compare tests')
     parser.add_argument('--app', type=Path, default=PUBLIC)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--baseline', type=Path)
@@ -130,14 +147,23 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.timeout <= 600:
         parser.error('Use a timeout between 1 and 600 seconds')
+    if args.standalone and args.group != 'cop0hazard':
+        parser.error('--standalone only applies to cop0hazard')
+    if args.group == 'cop0hazard':
+        if args.standalone:
+            print('Running standalone COP0 hazards without the base Compare tests.', flush=True)
+        else:
+            print('Running COP0 hazards with the upstream default base tests.', flush=True)
+            args.group = CP0_WITH_BASE
     if args.group == 'conformance':
         return conformance(args.app)
     result = guest(args.group, args.app.resolve(), args.timeout)
     if args.output:
         with args.output.open('x') as stream:
             print(json.dumps(result, sort_keys=True), file=stream)
-    print(args.group, result['total'] - result['failed'], 'passed of', result['total'],
-          'with', result['failed'], 'known or new failures')
+    for label, counts in result.get('sections', {args.group: result}).items():
+        print(label, counts['total'] - counts['failed'], 'passed of', counts['total'],
+              'with', counts['failed'], 'known or new failures')
     print('Largest groups:', result['by_test'].most_common(6))
     if args.baseline:
         new = compare(json.loads(args.baseline.read_text()), result)

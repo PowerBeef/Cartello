@@ -69,6 +69,14 @@ def suite(group):
     # local paths. Pass a single encoded argument even for checkouts with spaces.
     env['CARGO_ENCODED_RUSTFLAGS'] = f'--remap-path-prefix={LAB}=/cartello/developer/tests/nemu64v3'
     flags = [] if group == 'base' else ['--no-default-features', '--features', group]
+    build_guest(path, env, group, flags)
+    if group == 'cop0hazard':
+        # Keep the standalone image for diagnosing timer carryover. The upstream
+        # default base tests write Compare between Count wrap and software IRQs.
+        build_guest(path, env, 'base-cop0hazard', ['--features', 'cop0hazard'])
+
+
+def build_guest(path, env, group, flags):
     command('cargo', '+' + NIGHTLY, 'run', '--locked', '--release', *flags, cwd=path, env=env)
     data = (path / 'target/mips-nintendo64-none/release/n64-systemtest.z64').read_bytes()
     (LAB / f'{group}.z64').write_bytes(data)

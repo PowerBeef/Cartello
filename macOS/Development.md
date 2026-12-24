@@ -14,6 +14,7 @@ python3 -B macOS/Tools/setup.py base timing cycle cop0hazard
 python3 -B macOS/Tests/accuracy.py base --baseline macOS/Tests/nemu-base.json
 python3 -B macOS/Tests/accuracy.py timing --baseline macOS/Tests/nemu-timing.json
 python3 -B macOS/Tests/accuracy.py cycle --baseline macOS/Tests/nemu-cycle.json
+python3 -B macOS/Tests/accuracy.py cop0hazard --baseline macOS/Tests/nemu-base-cop0hazard.json
 ```
 
 The pinned [nemu64-test](https://github.com/thelemmy/nemu64-test/tree/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b) base suite runs in a public KosmicKrisp helper against disposable storage. The ISViewer adapter requires a marked test root and explicit opt-in. It writes at most 8 MiB of guest text outside the control stream. No diagnostic fields enter the saved device.
@@ -22,7 +23,9 @@ The [reviewed baseline](Tests/nemu-base.json) has **4,689 passes and zero failur
 
 The [timing baseline](Tests/nemu-timing.json) has **1,616 passes** and the [cycle baseline](Tests/nemu-cycle.json) has **9 passes**. Both have zero failures. These suites measure guest behavior. They provide limited coverage of the CPU pipeline and memory system. The [PI regression](../docs/n64/pi-dma.md) includes an optional hardware capture sweep.
 
-Run `python3 -B macOS/Tests/accuracy.py cop0hazard` separately. It currently returns a failure status with **3 passes and 2 failures**. Both failures include a pending timer bit after Count wraps. The [CPU investigation](../docs/n64/cpu-memory.md#two-outstanding-cp0-hazard-assertions) describes the control experiment. Keep the original guest intact for regression testing.
+The [COP0 check](Tests/nemu-base-cop0hazard.json) enables `cop0hazard` alongside the upstream default base tests. It checks both sections in a single boot, with **4,689 base passes and 5 hazard passes**. Base includes Compare writes that acknowledge the timer between the Count wrap and software interrupt tests. Run `python3 -B macOS/Tools/setup.py cop0hazard` once to build both configurations if you have only the older image.
+
+For the original diagnostic, use `python3 -B macOS/Tests/accuracy.py cop0hazard --standalone`. With base disabled, the [pending timer](../docs/n64/cpu-memory.md#cp0-hazards-and-timer-state) remains visible and the command still exits with two failures. Keep the images, reports and fingerprints separate. A standalone report cannot serve as a baseline for the combined guest.
 
 Add `--output target/lab/before.json` on a reference run to retain the failure IDs. Use an unused filename. On the candidate run, use `--baseline target/lab/before.json --output target/lab/after.json`. A full baseline allows improvements and rejects added failures. The compact tracked fingerprint requires review for *any* change. An unbaselined run returns failure if the guest reports failures. Empty, incomplete, timed-out or mismatched runs cannot pass. Compare each group against its own input and test manifest. See the [RSP timing notes](../docs/n64/rcp.md) for counter interpretation.
 

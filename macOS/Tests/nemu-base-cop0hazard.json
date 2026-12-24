@@ -1,0 +1,20 @@
+{
+  "group": "base-cop0hazard",
+  "revision": "4e5d72c7503639f60bd2d6268d6b09d7ee2f045b",
+  "version": "3.0.0",
+  "sha256": "0d11382cd752b77add68e7ceea70faf2fb7c74baacd1fd7a1b2d25421c5842e4",
+  "names_digest": "488506e46667f8698e49f5f91c59db309c184a3d7f431b712014e3b5fcfde620",
+  "sections": {
+    "Base": {
+      "failed": 0,
+      "total": 4689
+    },
+    "CP0-hazards": {
+      "failed": 0,
+      "total": 5
+    }
+  },
+  "total": 4694,
+  "failed": 0,
+  "failure_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+}

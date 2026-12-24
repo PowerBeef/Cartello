@@ -202,6 +202,72 @@ fn software_irq_rechecks_mask_and_preserves_pending_timer() {
     }
 }
 
+// Reproduce the Count → software interrupt sequence through the real fetch,
+// issue and event loop. A masked timer can still be visible in Cause.
+#[test]
+fn software_irq_after_count_wrap() {
+    const BASE: u64 = 0xffff_ffff_8000_0000;
+    const IP0: u64 = 1 << 8;
+    let mtc0 = |rt: u32, rd: usize| 0x4080_0000 | (rt << 16) | ((rd as u32) << 11);
+    let clear = mtc0(0, COP0_CAUSE_REG);
+    for acknowledge in [false, true] {
+        for cancel_immediately in [false, true] {
+            let mut d = device::Device::new(false);
+            device::cpu::init(&mut d);
+            d.cpu.pc = BASE;
+            d.cpu.gpr[1] = u32::MAX as u64;
+            d.cpu.gpr[2] = 100;
+            d.cpu.gpr[3] = IP0 | COP0_STATUS_IE;
+            d.cpu.gpr[4] = IP0;
+            let program = [
+                mtc0(0, COP0_COMPARE_REG),
+                mtc0(1, COP0_COUNT_REG),
+                0,
+                0,
+                0,
+                0, // wrap through Compare while interrupts are disabled
+                mtc0(2, COP0_COUNT_REG),
+                if acknowledge {
+                    mtc0(0, COP0_COMPARE_REG)
+                } else {
+                    0
+                },
+                mtc0(3, COP0_STATUS_REG),
+                mtc0(4, COP0_CAUSE_REG),
+                if cancel_immediately { clear } else { 0 },
+                clear,
+            ];
+            for (i, word) in program.into_iter().enumerate() {
+                let line = i / 8;
+                let slot = i % 8;
+                d.memory.icache[line].valid = true;
+                d.memory.icache[line].words[slot] = word;
+                device::cache::decode_word(&mut d, line, slot);
+            }
+            // Stop on normal fall-through or entry to the interrupt vector.
+            for offset in [program.len() * 4, 0x180] {
+                let line = &mut d.memory.icache[offset / 32];
+                line.valid = true;
+                line.instruction[offset / 4 % 8] = |d, _| d.cpu.running = false;
+            }
+            device::cpu::run(&mut d);
+            let regs = &d.cpu.cop0.regs;
+            let timer = if acknowledge { 0 } else { COP0_CAUSE_IP7 };
+            if cancel_immediately {
+                assert_eq!(regs[COP0_CAUSE_REG], timer);
+                assert_eq!(regs[COP0_STATUS_REG], IP0 | COP0_STATUS_IE);
+            } else {
+                assert_eq!(regs[COP0_CAUSE_REG], timer | IP0);
+                assert_eq!(
+                    regs[COP0_STATUS_REG],
+                    IP0 | COP0_STATUS_IE | COP0_STATUS_EXL
+                );
+                assert_eq!(regs[COP0_EPC_REG], BASE + 11 * 4);
+            }
+        }
+    }
+}
+
 #[test]
 fn cached_mfc0_checks_execution_mode() {
     let mut d = device::Device::new(false);

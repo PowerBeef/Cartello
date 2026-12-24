@@ -46,6 +46,38 @@ class Accuracy(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse(text)
 
+    def test_cp0_with_base_requires_both_sections(self):
+        def combined(base, irq):
+            return ('Running arithmetic...\nRunning software IRQ...\n'
+                    + 'n64-systemtest 3.0.0 (base=1 timing=0 cycle=0 cp0-hazards=1)\n'
+                    + f'Finished in 1.00s. Base: {base}\n{irq}Slowest tests: arithmetic (1.00s)\n')
+
+        base = 'Failed 0 of 2 tests (100% success rate)'
+        irq = 'CP0-hazards: Failed 0 of 1 tests (100% success rate)\n'
+        text = combined(base, irq)
+        result = accuracy.parse(text, accuracy.CP0_WITH_BASE)
+        self.assertEqual((result['total'], result['failed']), (3, 0))
+        self.assertEqual(result['sections']['CP0-hazards'], dict(total=1, failed=0))
+        # A failure in either section must fail the entire comparison.
+        before = result | dict(revision='test', sha256='same')
+        for label, failed in [('arithmetic', combined(base.replace('0 of', '1 of'), irq)),
+                              ('software IRQ', combined(base, irq.replace('0 of', '1 of')))]:
+            failed = f"Test '{label}' failed: bad result\n" + failed
+            after = accuracy.parse(failed, accuracy.CP0_WITH_BASE) | dict(revision='test', sha256='same')
+            self.assertEqual(accuracy.compare(before, after), 1)
+        for broken in (SAMPLE, text.replace('base=1', 'base=0'), combined(base, ''),
+                       combined(base, irq * 2), combined(base, irq.replace('0 of 1', '0 of 0')),
+                       combined(base, irq.replace('0 of 1', '1 of 1'))):
+            with self.subTest(text=broken), self.assertRaises(ValueError):
+                accuracy.parse(broken, accuracy.CP0_WITH_BASE)
+        with self.assertRaises(ValueError):
+            accuracy.parse(text, 'cop0hazard')
+        after = copy.deepcopy(before)
+        after['sections']['CP0-hazards']['total'] += 1
+        after['sections']['Base']['total'] -= 1
+        with self.assertRaises(ValueError):
+            accuracy.compare(before, after)
+
     def test_changed_failure_same_total(self):
         before = parse(SAMPLE)
         after = parse(SAMPLE.replace('value 1', 'value 2'))
