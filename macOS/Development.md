@@ -28,6 +28,43 @@ Add `--output target/lab/before.json` on a reference run to retain the failure I
 
 The base suite exposed stores to the read-only PIF boot ROM, partial and doubleword MI repeat writes and cached kernel physical addressing. The fixes preserve the serialized register and memory layout. See [save transfer and driver tests](README.md#graphical-checks) for the separate release checks.
 
+### Comparing a replay with console video
+
+Use [hardware_reference.py](Tests/hardware_reference.py) on private, aligned captures. It requires a freshly built profile app, a big-endian cartridge and one little-endian 32-bit Cartello controller word per field. It cold boots with empty saves at 1× on KosmicKrisp. It measures VI output before presentation. All data stays local.
+
+```sh
+python3 -B macOS/Tests/hardware_reference.py "$GAME" "$PAD" --fields 12000
+python3 -B macOS/Tests/hardware_reference.py "$GAME" "$PAD" --fields 12000 --reference "$MANIFEST"
+```
+
+For the Ocarina of Time US revision 2 opening regression, replay the local opening inputs from a fresh boot with `--fields 12000 --triangles-after 3900`. This rejects the former failure where VI fields continued while triangle submission stopped. Use this check only for recordings known to have 3D activity beyond the selected field. Triangle counts alone cannot establish correct rendering.
+
+The first command checks collection and reports `unverified`. The second requires a local JSON manifest. Use real hardware and match the boot state and input sequence. Record the machine revision, video chain, crop, field order and how you aligned console fields to the emulator. Use SHA-256 of each complete file, the numeric country byte at cartridge offset 62 and revision byte at offset 63. Example structure with placeholder values follows.
+
+```json
+{
+  "source": "n64-console",
+  "console": "board and memory configuration",
+  "capture_chain": "output, digitizer, range, crop and field order",
+  "alignment": "boot landmark and measured field offset",
+  "rom_sha256": "<cartridge digest>",
+  "pad_sha256": "<input digest>",
+  "country": 69,
+  "revision": 2,
+  "frames": [
+    {"field": 360, "file": "field-360.ppm", "sha256": "<frame digest>"}
+  ]
+}
+```
+
+Store each image beside the manifest as an 8-bit binary P6 PPM with no comments and one newline after 255. Crop to the same VI extent, including any game-drawn borders. Choose zero-based fields divisible by 30 with active video. The profile-only `REGIONS` message carries an 8 × 6 grid of RGB means when explicitly requested in a marked test session. The runner reports mean and maximum absolute channel differences across those cells on a 0–255 scale. Missing samples fail the comparison. Provenance and alignment are supplied by the operator. The metric can miss fine texture errors and can change with analog noise, color conversion or a one-field offset. Keep it separate from timing runs and from exact driver hash comparisons.
+
+### Rechecking pacing and memory
+
+Use the same checkpoint and input offset for both builds. Check triangle and rectangle counts before interpreting performance changes, especially after cartridge timing edits. Collect uncapped throughput separately from real-time intervals with VSync. Report fields per second, CPU milliseconds per field, the 99th percentile interval and gaps over 25 ms. A 50 Hz game on a 60 Hz panel can still alternate presentation intervals.
+
+For retained memory, repeat the same input block and reload the same state inside one process. Check each load acknowledgement and compare the last six footprint samples of each block with the first block and the tracked Vulkan heap. A fresh process on every repeat cannot show retained allocations. The direct RDRAM tracker now uses one four-byte write stamp per 32-byte sector and keeps eight-byte read resolution. The savings are 1.5 MiB for 4 MiB RDRAM or 3 MiB for 8 MiB. The fallback path keeps its page retirement logic.
+
 ## 2. Diagnose one field or stage
 
 ```sh

@@ -143,7 +143,27 @@ fn rom_dma(device: &mut device::Device, cart: u32, dram: u32, size: u32) -> u64 
     // The upper byte is outside the 24-bit length latch. Preserve the low
     // bits for partial writes without extending the serialized PI registers.
     device.pi.regs[PI_WR_LEN_REG] = (adjustment << 24) | (size - 1);
-    calculate_cycles(device, 1, fetched)
+    let ticks = rom_dma_ticks(&device.pi, cart, fetched, capacity);
+    let jitter = randomize_interrupt_time(&mut device.rng);
+    let (rcp, cpu) = device::rsp_cpu::clock_ratio(device);
+    (ticks + jitter) * cpu / rcp
+}
+
+// A cartridge page pays the bus address setup once. The independent
+// 128-byte PI buffer must drain to DRAM even within the same bus page.
+// See docs/n64/pi-dma.md for the timing model and its limits.
+fn rom_dma_ticks(pi: &Pi, cart: u32, fetched: u32, capacity: u32) -> u64 {
+    let page_size = 4u64 << (pi.regs[PI_BSD_DOM1_PGS_REG] & 15);
+    let pages = ((u64::from(cart) & (page_size - 1)) + u64::from(fetched)).div_ceil(page_size);
+    let setup = 15 + u64::from(pi.regs[PI_BSD_DOM1_LAT_REG]);
+    let halfword =
+        2 + u64::from(pi.regs[PI_BSD_DOM1_PWD_REG]) + u64::from(pi.regs[PI_BSD_DOM1_RLS_REG]);
+
+    let first = fetched.min(capacity);
+    let rest = fetched - first;
+    let buffers = 1 + rest.div_ceil(128);
+    let beats = first.div_ceil(8) + rest.div_ceil(8);
+    pages * setup + u64::from(fetched / 2) * halfword + u64::from(12 * buffers + beats)
 }
 
 fn check_dma_write(address: u32, length: u32) {
@@ -339,6 +359,21 @@ mod tests {
     }
 
     #[test]
+    fn cartridge_dma_clocks_count_pages_and_buffer_drains_separately() {
+        let mut pi = Pi {
+            regs: [0; PI_REGS_COUNT],
+        };
+        pi.regs[PI_BSD_DOM1_LAT_REG..=PI_BSD_DOM1_RLS_REG].copy_from_slice(&[64, 18, 7, 3]);
+        let ticks = |offset, len, capacity| rom_dma_ticks(&pi, ROM + offset, len, capacity);
+        assert_eq!(ticks(0, 128, 128), 79 + 64 * 23 + 28);
+        assert_eq!(ticks(0, 256, 128) - ticks(0, 128, 128), 64 * 23 + 28);
+        // A cartridge page crossing and an early RDRAM page end are independent.
+        assert_eq!(ticks(2046, 16, 128) - ticks(0, 16, 128), 79);
+        assert_eq!(ticks(0, 16, 8) - ticks(0, 16, 128), 12);
+        assert_eq!(ticks(0, 1 << 20, 128), 12_449_792);
+    }
+
+    #[test]
     fn cartridge_latch_keeps_first_word_until_a_single_read() {
         use device::cart::rom::{read_mem, write_mem};
         let mut d = fixture();
@@ -417,6 +452,67 @@ mod tests {
             &[123, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 124]
         );
         assert_eq!(&ram(&d)[261..263], &[129, 0xaa]);
+    }
+
+    // Compare the cost of adding 128 bytes to an established transfer.
+    // Differencing the recorded minima cancels much of the fixed cost of
+    // polling PI_STATUS. This is not an absolute interrupt timing test.
+    #[test]
+    #[ignore = "requires the external PI capture directory"]
+    fn cartridge_dma_captures_timing() {
+        let data = std::path::PathBuf::from(std::env::var_os("CARTELLO_PI_CAPTURE").unwrap());
+        let mut pi = Pi {
+            regs: [0; PI_REGS_COUNT],
+        };
+        pi.regs[PI_BSD_DOM1_LAT_REG..=PI_BSD_DOM1_RLS_REG].copy_from_slice(&[64, 18, 7, 3]);
+        // The capture lacks an absolute DFS cartridge address. The first
+        // alignment shows a setup-sized jump when length exceeds 352.
+        // Treat the inferred offset as a hypothesis on the other 63.
+        let inferred_cart = ROM + 2048 - 352;
+        let mut errors = Vec::new();
+        let mut aligned_errors = Vec::new();
+        let mut deltas = Vec::new();
+        for offset in (2..128).step_by(2) {
+            let bytes =
+                std::fs::read(data.join(format!("pidma_ram{:x}_rom0.log", BASE + offset))).unwrap();
+            assert_eq!(bytes.len(), 383 * 1040);
+            let rows = bytes.as_chunks::<1040>().0;
+            let minimum = |size: usize| {
+                let row = &rows[size - 1];
+                let min = u16::from_be_bytes([row[512], row[513]]);
+                let max = u16::from_be_bytes([row[514], row[515]]);
+                assert!(min > 0 && min <= max);
+                i64::from(min)
+            };
+            let ticks = |cart, size: usize| {
+                rom_dma_ticks(&pi, cart, (size as u32 + 1) & !1, (128 - offset) as u32)
+            };
+            for size in 128..=255 {
+                let observed = minimum(size + 128) - minimum(size);
+                // Three CPU cycles per two RCP clocks, two per Count tick.
+                let predicted =
+                    |cart| ((ticks(cart, size + 128) - ticks(cart, size)) * 3 / 4) as i64;
+                aligned_errors.push(observed.abs_diff(predicted(ROM)));
+                deltas.push(observed);
+                errors.push(observed.abs_diff(predicted(inferred_cart)));
+            }
+        }
+        deltas.sort_unstable();
+        errors.sort_unstable();
+        aligned_errors.sort_unstable();
+        let mid = errors.len() / 2;
+        let p95 = errors.len() * 95 / 100;
+        eprintln!(
+            "{} PI deltas, median {} Count ticks, absolute error median {} p95 {}, aligned control median {} p95 {}",
+            errors.len(),
+            deltas[mid],
+            errors[mid],
+            errors[p95],
+            aligned_errors[mid],
+            aligned_errors[p95]
+        );
+        // Guard the slope against losing a whole buffer drain (21 ticks).
+        assert!(errors[mid] < 10 && errors[p95] < 21);
     }
 
     // Optional local hardware sweep. See docs/n64/pi-dma.md for provenance.

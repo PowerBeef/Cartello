@@ -480,7 +480,6 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "sha2",
- "spin_sleep",
  "time",
  "tokio",
  "zip",
@@ -2970,15 +2969,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
  "lock_api",
-]
-
-[[package]]
-name = "spin_sleep"
-version = "1.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8ce9f33623c765f22e1ee07d51ed545acff8cda390b7a5037d2e394f702a3b0"
-dependencies = [
- "windows-sys 0.101.0",
 ]
 
 [[package]]

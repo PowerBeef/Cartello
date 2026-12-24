@@ -96,22 +96,16 @@ pub struct GameSettings {
 }
 
 pub struct SpeedLimiter {
-    pub limit_freq: u64,
-    pub limit_freq_check: std::time::Instant,
     pub frame_counter: u64,
     pub enabled: bool,
-    pub min_wait_time: std::time::Duration,
     pub next_pace_deadline: Option<std::time::Instant>,
 }
 
 impl Default for SpeedLimiter {
     fn default() -> Self {
         Self {
-            limit_freq: 2,
-            limit_freq_check: std::time::Instant::now(),
             frame_counter: 0,
             enabled: true,
-            min_wait_time: std::time::Duration::from_secs(1),
             next_pace_deadline: None,
         }
     }

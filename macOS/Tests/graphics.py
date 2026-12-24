@@ -18,7 +18,7 @@ DRIVERS = {"moltenvk": "14", "kosmickrisp": "28"}
 
 def run(app, game, driver, root, fields=180, readback=True, extra=None, options=None,
         warmup=0, load=False, save=False, timeout=60, expected_fault=None, uncapped=False,
-        legacy=False, on_ready=None, stop_when=None):
+        legacy=False, on_ready=None, stop_when=None, on_regions=None):
     if not (root / ".cartello-test").is_file() or not root.resolve().is_relative_to(
             Path(tempfile.gettempdir()).resolve()):
         raise ValueError("Use a marked temporary directory")
@@ -127,6 +127,9 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                     audio_empty = int(parts[0])
                 elif kind == "WAITS":
                     waits = int(parts[0])
+                elif kind == "REGIONS" and on_regions is not None:
+                    index, rgb = parts
+                    on_regions(int(index), bytes.fromhex(rgb))
                 elif kind == "IMAGE":
                     stage, index, size, fmt, lit, signature = parts
                     if int(lit):

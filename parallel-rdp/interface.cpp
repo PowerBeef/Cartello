@@ -228,8 +228,9 @@ static void mark_primitive(int32_t x0, int32_t x1, int32_t y0, int32_t y1) {
     uint32_t pixels = fb.framebuffer_width * uint32_t(y1 + 1);
     uint32_t depth_size = 2u * pixels;
     color_access.mark(color_base, pixels * bytes, stamp, Access::Read, false);
-    if (upscaled || !synchronous_rdram_uploads || fb.depth_compare ||
-        fb.depth_update) {
+    // The command was already enqueued. Only skip hazards when the
+    // renderer actually redirected every depth read to the color range.
+    if (!processor->uses_color_only_pass()) {
       // Direct import exposes the padding read by the word-aligned pre/post
       // passes. The tracker block already covers the aligned-down start.
       if ((fb.framebuffer_address & ~3u) != (fb.depthbuffer_address & ~3u)) {

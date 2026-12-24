@@ -17,7 +17,6 @@ const VI_V_START_REG: usize = 10;
 const VI_REGS_COUNT: usize = 14;
 const VI_V_MASK: u32 = 0x3ff;
 const VI_TYPE_MASK: u32 = 3;
-const MAX_LIMIT_FREQ: u64 = 3;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Vi {
@@ -194,18 +193,11 @@ pub fn update_screen(device: &mut device::Device) {
 
     let (speed_limiter_toggled, paused) = ui::video::check_callback(device);
 
-    if speed_limiter_toggled {
+    if speed_limiter_toggled || in_rollback {
         reset_pace_deadline(device);
     }
 
-    if !in_rollback
-        && device
-            .ui
-            .speed_limiter
-            .frame_counter
-            .is_multiple_of(device.ui.speed_limiter.limit_freq)
-        && device.ui.speed_limiter.enabled
-    {
+    if !in_rollback && device.ui.speed_limiter.enabled {
         speed_limiter(device);
     }
 
@@ -291,10 +283,7 @@ fn reset_pace_deadline(device: &mut device::Device) {
 }
 
 fn speed_limiter(device: &mut device::Device) {
-    let seconds = frame_time(device);
-    let mut speed_limiter_toggled = false;
-    let interval =
-        std::time::Duration::from_secs_f64(seconds * device.ui.speed_limiter.limit_freq as f64);
+    let interval = std::time::Duration::from_secs_f64(frame_time(device));
 
     #[cfg(feature = "netplay")]
     let mut interval = interval;
@@ -308,53 +297,51 @@ fn speed_limiter(device: &mut device::Device) {
         }
     }
 
-    let now = std::time::Instant::now();
-    match device.ui.speed_limiter.next_pace_deadline {
-        None => {
-            device.ui.speed_limiter.next_pace_deadline = Some(now + interval);
-            speed_limiter_toggled = true;
-        }
-        Some(deadline) => {
-            if now < deadline {
-                let dur = deadline - now;
-                spin_sleep::sleep(dur);
-
-                if dur < device.ui.speed_limiter.min_wait_time {
-                    device.ui.speed_limiter.min_wait_time = dur;
-                }
-            } else {
-                //println!("did not sleep");
-                device.ui.speed_limiter.min_wait_time = std::time::Duration::from_secs(0);
-            }
-            let mut next = deadline + interval;
-            let t = std::time::Instant::now();
-            while next <= t {
-                next += interval;
-            }
-            device.ui.speed_limiter.next_pace_deadline = Some(next);
-        }
-    }
-
-    if std::time::Instant::now().duration_since(device.ui.speed_limiter.limit_freq_check)
-        > std::time::Duration::from_secs(1)
+    // Pace every field against the guest VI period. Sleeping in groups
+    // of two or three produces bursts, particularly for 50 Hz output.
+    let deadline = &mut device.ui.speed_limiter.next_pace_deadline;
+    if let Some(target) = *deadline
+        && let Some(wait) = target.checked_duration_since(std::time::Instant::now())
+        && !wait.is_zero()
     {
-        if !speed_limiter_toggled {
-            if device.ui.speed_limiter.min_wait_time == std::time::Duration::from_secs(0)
-                && device.ui.speed_limiter.limit_freq < MAX_LIMIT_FREQ
-            {
-                device.ui.speed_limiter.limit_freq += 1;
-                reset_pace_deadline(device);
-            } else if device.ui.speed_limiter.min_wait_time
-                > std::time::Duration::from_secs_f64(seconds)
-                && device.ui.speed_limiter.limit_freq > 1
-            {
-                device.ui.speed_limiter.limit_freq -= 1;
-                reset_pace_deadline(device);
-            }
-        }
+        std::thread::sleep(wait);
+    }
+    *deadline = Some(next_deadline(
+        *deadline,
+        std::time::Instant::now(),
+        interval,
+    ));
+}
 
-        //println!("limit freq: {}", device.vi.limit_freq);
-        device.ui.speed_limiter.min_wait_time = std::time::Duration::from_secs(1);
-        device.ui.speed_limiter.limit_freq_check = std::time::Instant::now();
+fn next_deadline(
+    previous: Option<std::time::Instant>,
+    now: std::time::Instant,
+    interval: std::time::Duration,
+) -> std::time::Instant {
+    // Don't accumulate wake-up jitter. After a missed field, restart
+    // from the actual presentation time instead of replaying a backlog.
+    previous
+        .map(|t| t + interval)
+        .filter(|t| *t > now)
+        .unwrap_or(now + interval)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_deadline;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pace_keeps_phase_and_discards_a_backlog() {
+        let t = Instant::now();
+        let pal = Duration::from_millis(20);
+        let ntsc = Duration::from_secs_f64(1.0 / 59.94);
+        assert_eq!(next_deadline(None, t, pal), t + pal);
+        let late = t + Duration::from_millis(1);
+        assert_eq!(next_deadline(Some(t), late, pal), t + pal);
+        assert_eq!(next_deadline(Some(t), late, ntsc), t + ntsc);
+        assert_eq!(next_deadline(Some(t), t + pal, pal), t + pal * 2);
+        let restart = t + Duration::from_secs(5);
+        assert_eq!(next_deadline(Some(t), restart, ntsc), restart + ntsc);
     }
 }

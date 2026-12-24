@@ -4,7 +4,7 @@ Cartello preserves the Git history of [Gopher64](https://github.com/gopher64/gop
 
 ## Source snapshots
 
-The renderer is included at the revision used by the original checkout. Updating them is a Cartello maintenance decision.
+Cartello maintains local changes to the renderer snapshot below. They include RDRAM synchronization, texture snapshots and color-only depth bindings for coherent upscaled passes. The upstream revision remains pinned.
 
 | Source and original revision | Local license |
 | --- | --- |

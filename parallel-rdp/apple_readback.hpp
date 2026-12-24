@@ -44,6 +44,38 @@ static Sample capture(Device &device, CommandBuffer &cmd, const Image &image,
   return sample;
 }
 
+#ifdef CARTELLO_PROFILE
+// Diagnostic only. Compare regional means with a separately captured
+// console signal without exporting player images. Accept RGBA8 VI only.
+static void report_regions(const uint32_t *pixels, const Sample &sample, uint64_t field) {
+  if (sample.format != VK_FORMAT_R8G8B8A8_UNORM || sample.width < 8 || sample.height < 6)
+    return;
+  char result[8 * 6 * 6 + 1];
+  char *out = result;
+  constexpr char hex[] = "0123456789abcdef";
+  for (unsigned row = 0; row < 6; ++row) {
+    unsigned top = row * sample.height / 6, bottom = (row + 1) * sample.height / 6;
+    for (unsigned col = 0; col < 8; ++col) {
+      unsigned left = col * sample.width / 8, right = (col + 1) * sample.width / 8;
+      uint64_t sum[3] = {};
+      for (unsigned y = top; y < bottom; ++y)
+        for (unsigned x = left; x < right; ++x) {
+          uint32_t rgba = pixels[y * sample.width + x];
+          for (unsigned i = 0; i < 3; ++i)
+            sum[i] += (rgba >> (8 * i)) & 255;
+        }
+      for (auto total : sum) {
+        unsigned mean = unsigned(total / ((right - left) * (bottom - top)));
+        *out++ = hex[mean >> 4];
+        *out++ = hex[mean & 15];
+      }
+    }
+  }
+  *out = 0;
+  printf("CARTELLO_V1 REGIONS %llu %s\n", (unsigned long long)field, result);
+}
+#endif
+
 static void report(Device &device, const char *label, const Sample &sample, uint64_t field) {
   if (!sample.buffer)
     return;
@@ -59,6 +91,11 @@ static void report(Device &device, const char *label, const Sample &sample, uint
     lit += (data[i] & mask) != 0;
   Util::Hasher hash;
   hash.data(data, count * 4);
+#ifdef CARTELLO_PROFILE
+  if (strcmp(label, "vi") == 0 && getenv("CARTELLO_TEST_DATA") &&
+      SDL_GetHintBoolean("CARTELLO_PROFILE_REGIONS", false))
+    report_regions(data, sample, field);
+#endif
   device.unmap_host_buffer(*sample.buffer, MEMORY_ACCESS_READ_BIT);
   printf("CARTELLO_V1 IMAGE %s %llu %ux%u %u %zu %016llx\n", label,
          (unsigned long long)field, sample.width, sample.height,

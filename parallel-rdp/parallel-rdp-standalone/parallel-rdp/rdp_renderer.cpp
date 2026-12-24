@@ -709,8 +709,24 @@ void Renderer::set_static_rasterization_state(const StaticRasterizationState &st
 	stream.static_raster_state = state;
 }
 
+// A color-only pass still loads a depth word per pixel in the tile shader.
+// Reuse the already tracked 16-bit color range and the upscaler's existing
+// alias path. Zero is a valid depth address whenever depth is enabled.
+static constexpr uint32_t depth_access_mask = DEPTH_BLEND_DEPTH_TEST_BIT | DEPTH_BLEND_DEPTH_UPDATE_BIT;
+
+bool Renderer::uses_color_only_pass(const DepthBlendState &state) const
+{
+	return is_host_coherent && caps.upscaling > 1 && fb.fmt == FBFormat::RGBA5551 &&
+	       fb.width >= 256 && fb.addr != 0 && (fb.addr & 3) == 0 && fb.depth_addr == 0 &&
+	       (state.flags & depth_access_mask) == 0;
+}
+
 void Renderer::set_depth_blend_state(const DepthBlendState &state)
 {
+	// The upscaler binds one pair of addresses for the entire batch.
+	// A later Z draw must never extend a color-only pass to read real depth.
+	if (!stream.span_info_jobs.empty() && uses_color_only_pass() != uses_color_only_pass(state))
+		flush_queues();
 	stream.depth_blend_state = state;
 }
 
@@ -2173,7 +2189,7 @@ void Renderer::submit_update_upscaled_domain(Vulkan::CommandBuffer &cmd, Resolve
 		break;
 	}
 
-	submit_update_upscaled_domain(cmd, stage, fb.addr, fb.depth_addr,
+	submit_update_upscaled_domain(cmd, stage, fb.addr, uses_color_only_pass() ? fb.addr : fb.depth_addr,
 	                              fb.width, fb.deduced_height, pixel_size_log2);
 }
 
@@ -2269,7 +2285,7 @@ void Renderer::submit_depth_blend(Vulkan::CommandBuffer &cmd, Vulkan::Buffer &tm
 
 	global_fb_info->base_primitive_index = base_primitive_index;
 
-	push.depth_addr_index = fb.depth_addr >> 1;
+	push.depth_addr_index = (uses_color_only_pass() ? fb.addr : fb.depth_addr) >> 1;
 	unsigned num_primitives_32 = (stream.triangle_setup.size() + 31) / 32;
 	push.group_mask = (1u << num_primitives_32) - 1;
 	cmd.push_constants(&push, 0, sizeof(push));

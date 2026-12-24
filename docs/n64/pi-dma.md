@@ -103,6 +103,16 @@ cargo test --locked --release --lib --no-default-features cartridge_dma_captures
 
 The optional test generates the input counter locally and reads the 64 capture files without running external code. It checks the 512-byte windows recorded by the original test. For a handful of long transfers the next write extends past that window. Bytes outside the capture cannot be verified against it.
 
+## ROM transfer clocks
+
+The ROM-to-RDRAM path now charges the configured halfword bus timing and a setup for every cartridge page touched, including a partial first page. The PI buffer drains separately. A full 128-byte buffer costs an estimated 28 RCP clocks. We model shorter drains as 12 clocks plus one per eight-byte beat, allowing the first block to end at a DRAM page boundary. This is an approximation. The [ares timing model](https://github.com/ares-emulator/ares/blob/master/ares/n64/pi/dma.cpp) also separates bus pages from buffer drains. The [N64brew description](https://n64brew.dev/wiki/Parallel_Interface#DMA_Transfers) covers block boundaries. The model retains interrupt jitter and leaves direct reads, SRAM, flash and reverse transfers on their existing paths.
+
+The old extra charge per cartridge page missed most drains during long sequential reads. During a 1 MiB transfer with the standard settings, this changed how many times the RSP polled a semaphore before the CPU released it. One title subsequently overwrote a CPU instruction via ordinary SP DMA. Validate this change from a cold boot. Restoring an earlier state also restores any startup results and RAM contents it already contains.
+
+The command above includes `cartridge_dma_captures_timing`. Add `--nocapture` after `--ignored` to see its summary. The [generator](https://github.com/rasky/n64_pi_dma_test/blob/fea460b063f6f3069c67ff8c6c200455f2224db0/pi_dma_test.c) sets domain 1 to 64, 18, 7 and 3, then records minimum and maximum Count ticks around DMA polling. For lengths 128 through 255, subtract the recorded minimum from the minimum for a transfer 128 bytes longer. This reduces the impact of fixed polling overhead.
+
+The absolute address of the source file is missing. At destination offset zero, the additional time jumps by about 59 ticks when the longer transfer exceeds 352 bytes. That is consistent with one more cartridge page setup. We inferred a page boundary there and tested this hypothesis at the other 63 offsets. These 8,064 pairs had a median observed increment of 1,126 Count ticks. Median absolute model error was 3 ticks and the 95th percentile was 9. Assuming an aligned source instead gave 4 and 62 respectively. The address inference and measurements share one corpus. This checks the incremental cost under those bus settings, with no claim about absolute IRQ deadlines or other cartridges.
+
 ## Further investigations
 
 1. Initialize synthetic ROM and RDRAM, bypass cache ambiguity with uncached reads, and exercise the guest-visible PI registers. Start with the aligned, misaligned and page-edge cases above. Check guard bytes before and after the window.

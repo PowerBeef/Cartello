@@ -21,7 +21,10 @@ public:
   void reset(size_t rdram_size, size_t readback_page_size = 0) {
     readback_shift =
         readback_page_size ? std::countr_zero(readback_page_size) - 3 : 0;
-    write_stamps.assign(rdram_size >> (3 + readback_shift), 0);
+    // Direct writes already cover complete sectors. One stamp per
+    // sector is sufficient even when a CPU read covers a single byte.
+    write_stamps.assign(readback_shift ? rdram_size >> (3 + readback_shift)
+                                      : (rdram_size + AccessSectorSize - 1) / AccessSectorSize, 0);
     read_stamps.assign(rdram_size >> 3, 0);
     block_write_stamps.assign(readback_shift ? read_stamps.size() : 0, 0);
     cleared_write_stamps.assign(readback_shift ? write_stamps.size() : 0, 0);
@@ -48,6 +51,7 @@ public:
   // preceding sector bytes. Reads do not commit data, so they stay at block
   // granularity.
   static constexpr uint64_t AccessSectorSize = 32;
+  static constexpr unsigned SectorShift = std::countr_zero(AccessSectorSize) - 3;
 
   // the RDP accesses [address, address + length) in commands covered by
   // timeline value `stamp`. Stamps only grow, so a later mark always wins.
@@ -71,6 +75,10 @@ public:
       std::fill(write_stamps.begin() + (first >> readback_shift),
                 write_stamps.begin() + (last >> readback_shift) + 1, s);
       return;
+    }
+    if (access == Access::Write) {
+      first >>= SectorShift;
+      last >>= SectorShift;
     }
     auto &stamps = access == Access::Write ? write_stamps : read_stamps;
     std::fill(stamps.begin() + first, stamps.begin() + last + 1, s);
@@ -121,8 +129,8 @@ private:
 
   uint32_t write_conflict(size_t first, size_t last) const {
     if (!readback_shift)
-      return *std::max_element(write_stamps.begin() + first,
-                               write_stamps.begin() + last + 1);
+      return *std::max_element(write_stamps.begin() + (first >> SectorShift),
+                               write_stamps.begin() + (last >> SectorShift) + 1);
 
     // A readback can replay earlier writes on the page until a direct upload
     // clears its write mask.
@@ -143,7 +151,7 @@ private:
     return stamp;
   }
 
-  std::vector<uint32_t> write_stamps;  // blocks for direct writes, pages for readback
+  std::vector<uint32_t> write_stamps;  // sectors for direct writes, pages for readback
   std::vector<uint32_t> read_stamps;   // texture loads, depth compare
   std::vector<uint32_t> block_write_stamps;   // possible GPU writes within pages
   std::vector<uint32_t> cleared_write_stamps; // retired write stamps per page

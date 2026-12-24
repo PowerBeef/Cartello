@@ -168,6 +168,12 @@ public:
 
 	// Interact with memory.
 	// False when RDRAM is synchronized through staging uploads and readbacks.
+	// Only synchronous command submission exposes current renderer state.
+	bool uses_color_only_pass() const
+	{
+		return single_threaded_processing && renderer.uses_color_only_pass();
+	}
+
 	bool is_rdram_host_coherent() const
 	{
 		return is_host_coherent;

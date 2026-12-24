@@ -183,6 +183,7 @@ public:
 	void set_scissor_state(const ScissorState &state);
 	void set_static_rasterization_state(const StaticRasterizationState &state);
 	void set_depth_blend_state(const DepthBlendState &state);
+	bool uses_color_only_pass() const { return uses_color_only_pass(stream.depth_blend_state); }
 
 	void set_tile(uint32_t tile, const TileMeta &info);
 	void set_tile_size(uint32_t tile, uint32_t slo, uint32_t shi, uint32_t tlo, uint32_t thi);
@@ -249,6 +250,7 @@ private:
 
 	size_t rdram_offset = 0;
 	size_t rdram_size = 0;
+	bool uses_color_only_pass(const DepthBlendState &state) const;
 	bool is_host_coherent = false;
 	TextureLoadSnapshotFilter texture_load_snapshot_filter;
 	RdramWriteMaskClearCallback rdram_write_mask_clear_callback = nullptr;
