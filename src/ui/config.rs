@@ -132,6 +132,11 @@ impl Drop for Config {
 }
 
 impl Config {
+    #[cfg(target_os = "macos")]
+    pub fn session_only(&mut self) {
+        self.write_to_disk = false;
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
         let file_path = ui::get_dirs().config_dir.join("config.json");
         let file = std::fs::File::create(file_path)?;

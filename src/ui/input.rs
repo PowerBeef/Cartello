@@ -214,6 +214,11 @@ fn set_buttons(
 }
 
 pub fn set_rumble(ui: &ui::Ui, channel: usize, rumble: u8) {
+    #[cfg(target_os = "macos")]
+    if let Some(apple) = ui.apple {
+        (apple.rumble)(channel as u32, u32::from(rumble & 1));
+        return;
+    }
     let controller = ui.input.controllers[channel].game_controller;
     let joystick = ui.input.controllers[channel].joystick;
     if !controller.is_null() {
@@ -384,8 +389,40 @@ fn handle_hotkeys(keys: u32, last_key_state: u32) {
 }
 
 pub fn get(ui: &mut ui::Ui, channel: usize) -> InputData {
+    #[cfg(target_os = "macos")]
+    if let Some(apple) = ui.apple {
+        let pad = (apple.read_pad)(channel as u32);
+        let previous = ui.input.controllers[channel].last_key_state;
+        ui.input.controllers[channel].last_key_state = pad;
+        if pad & 0x8000 != 0 {
+            handle_hotkeys(pad, previous);
+            return InputData {
+                data: 0,
+                pak_change_pressed: pad & !previous & (1 << ui::input_profile::B_BUTTON) != 0,
+            };
+        }
+        if channel != 0 || ui::apple::test_root().is_some() {
+            return InputData {
+                data: pad,
+                pak_change_pressed: false,
+            };
+        }
+        // Only player one shares the keyboard. Prefer active keyboard axes
+        // without OR-ing two signed stick values together.
+        let mut input = get_sdl(ui, channel);
+        ui.input.controllers[channel].last_key_state = pad;
+        input.data |= if input.data >> 16 != 0 {
+            pad & 0xffff
+        } else {
+            pad
+        };
+        return input;
+    }
     handle_joystick_events(ui);
+    get_sdl(ui, channel)
+}
 
+fn get_sdl(ui: &mut ui::Ui, channel: usize) -> InputData {
     let profile_name = &ui.config.input.input_profile_binding[channel];
     let Some(profile) = ui.config.input.input_profiles.get(profile_name) else {
         eprintln!("Invalid profile name: {profile_name}");
@@ -530,6 +567,15 @@ pub fn get_joysticks() -> Vec<sdl3_sys::joystick::SDL_JoystickID> {
 
 pub fn init(device: &mut device::Device, _netplay: bool) {
     let ui = &mut device.ui;
+    #[cfg(target_os = "macos")]
+    if ui.apple.is_some() {
+        // Video already initialized SDL's keyboard. GameController has
+        // exclusive ownership of gamepad events and haptics in this mode.
+        ui.input.keyboard_state =
+            unsafe { sdl3_sys::keyboard::SDL_GetKeyboardState(std::ptr::null_mut()) };
+        assert!(!ui.input.keyboard_state.is_null());
+        return;
+    }
     ui::sdl_init(sdl3_sys::init::SDL_INIT_GAMEPAD);
 
     ui.input.keyboard_state =

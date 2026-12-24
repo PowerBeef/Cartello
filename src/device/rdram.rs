@@ -1,7 +1,7 @@
 use crate::device;
 use crate::retroachievements;
 use crate::ui;
-use std::alloc::{Layout, alloc_zeroed};
+use std::ops::{Deref, DerefMut};
 
 //const RDRAM_CONFIG_REG: usize = 0;
 //const RDRAM_DEVICE_ID_REG: usize = 1;
@@ -17,9 +17,85 @@ pub const RDRAM_REGS_COUNT: usize = 10;
 
 pub const RDRAM_MASK: usize = 0xFFFFFF;
 
+// Keep the allocator's original Vec layout. Only the aligned window is shared
+// with the GPU and serialized. Moving this owner never moves the allocation.
+#[derive(Default)]
+pub struct Memory {
+    bytes: Vec<u8>,
+    start: usize,
+    len: usize,
+}
+
+impl Memory {
+    const ALIGN: usize = 64 * 1024;
+
+    fn zeroed(len: usize) -> std::io::Result<Self> {
+        let size = len
+            .checked_add(Self::ALIGN - 1)
+            .ok_or(std::io::ErrorKind::OutOfMemory)?;
+        let mut bytes = Vec::<u8>::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(std::io::Error::other)?;
+        bytes.resize(size, 0);
+        let start = bytes.as_ptr().align_offset(Self::ALIGN);
+        Ok(Self { bytes, start, len })
+    }
+}
+
+impl Deref for Memory {
+    type Target = [u8];
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        &self.bytes[self.start..self.start + self.len]
+    }
+}
+
+impl DerefMut for Memory {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes[self.start..self.start + self.len]
+    }
+}
+
+impl Clone for Memory {
+    fn clone(&self) -> Self {
+        // Only live device RAM is imported. Snapshots need no alignment padding.
+        Self {
+            bytes: self.to_vec(),
+            start: 0,
+            len: self.len,
+        }
+    }
+    fn clone_from(&mut self, other: &Self) {
+        if self.len == other.len {
+            self.copy_from_slice(other);
+        } else {
+            *self = other.clone();
+        }
+    }
+}
+
+impl serde::Serialize for Memory {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.deref().serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Memory {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        Ok(Self {
+            len: bytes.len(),
+            bytes,
+            start: 0,
+        })
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rdram {
-    pub mem: Vec<u8>,
+    pub mem: Memory,
     pub size: u32,
     pub regs: [[u32; RDRAM_REGS_COUNT]; 4],
 }
@@ -185,13 +261,8 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
     )
 }
 
-pub fn init(device: &mut device::Device) {
-    let alignment = 64 * 1024;
-    let layout =
-        Layout::from_size_align(device.rdram.size as usize, alignment).expect("Invalid layout");
-    let ptr = unsafe { alloc_zeroed(layout) };
-    device.rdram.mem =
-        unsafe { Vec::from_raw_parts(ptr, device.rdram.size as usize, device.rdram.size as usize) };
+pub fn init(device: &mut device::Device) -> std::io::Result<()> {
+    device.rdram.mem = Memory::zeroed(device.rdram.size as usize)?;
 
     retroachievements::set_rdram(device.rdram.mem.as_ptr(), device.rdram.size as usize);
 
@@ -212,6 +283,7 @@ pub fn init(device: &mut device::Device) {
 
     device.ri.regs[device::ri::RI_MODE_REG] = 0x0e;
     device.ri.regs[device::ri::RI_CONFIG_REG] = 0x40;
+    Ok(())
 }
 
 pub const fn rdram_calculate_cycles(length: u64) -> u64 {
@@ -220,4 +292,21 @@ pub const fn rdram_calculate_cycles(length: u64) -> u64 {
 
 const fn rdram_cycles_per_word(access_size: u64) -> u64 {
     rdram_calculate_cycles(access_size) / (access_size / 4)
+}
+
+#[test]
+fn aligned_memory_preserves_snapshot_layout_and_address() {
+    for size in [0x400000, 0x800000] {
+        let mut memory = Memory::zeroed(size).unwrap();
+        let address = memory.as_ptr();
+        assert_eq!(address.align_offset(Memory::ALIGN), 0);
+        memory[size - 1] = 17;
+        let bytes = postcard::to_stdvec(&memory).unwrap();
+        assert_eq!(bytes, postcard::to_stdvec(&memory.to_vec()).unwrap());
+        let snapshot: Memory = postcard::from_bytes(&bytes).unwrap();
+        memory.fill(0);
+        memory.clone_from(&snapshot);
+        assert_eq!(memory.as_ptr(), address);
+        assert_eq!(memory[size - 1], 17);
+    }
 }

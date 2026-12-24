@@ -18,6 +18,9 @@ use ui::android;
 #[derive(Parser, Debug)]
 #[command(author, version=env!("GIT_DESCRIBE"), about, long_about = None, arg_required_else_help = if cfg!(feature = "gui") { false } else { true })]
 pub struct Args {
+    #[cfg(target_os = "macos")]
+    #[arg(skip)]
+    apple: Option<ui::apple::Session>,
     pub game: Option<String>,
     #[arg(short, long)]
     pub fullscreen: bool,
@@ -190,6 +193,10 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
             .transpose()?;
         let mut device = device::Device::new(true);
         device.bk2_playback = playback;
+        #[cfg(target_os = "macos")]
+        if let Some(session) = args.apple {
+            session.configure(&mut device.ui);
+        }
 
         if args.disable_speed_limiter {
             device.ui.speed_limiter.enabled = false;
@@ -293,7 +300,7 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
             None
         };
 
-        device::run_game(
+        let game_result = device::run_game(
             &mut device,
             &rom_contents,
             ui::GameSettings {
@@ -311,7 +318,7 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
         #[cfg(not(target_os = "android"))]
         retroachievements::shutdown_client();
 
-        if device.netplay.is_none() {
+        if game_result.is_ok() && device.netplay.is_none() {
             for i in 0..4 {
                 if device.ui.config.input.transfer_pak[i]
                     && !device.ui.config.input.gb_ram_path[i].is_empty()
@@ -327,6 +334,10 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
         }
 
         ui::usb::close(shutdown_tx, usb_handle);
+        if let Err(error) = game_result {
+            ui::sdl_close();
+            return Err(error);
+        }
     } else if arg_count > 1 {
         let mut config = ui::config::Config::new();
 

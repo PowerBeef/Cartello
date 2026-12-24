@@ -10,6 +10,16 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <cmath>
 #include <map>
+#ifdef __APPLE__
+#include <fstream>
+#include <mach-o/dyld.h>
+#include <filesystem>
+#include "apple_readback.hpp"
+#ifdef G64_PROFILE
+#include "apple_profile.hpp"
+#endif
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 extern "C" {
@@ -68,6 +78,8 @@ enum user_event_codes {
   USER_EVENT_EXIT_GAME = 3,
   USER_EVENT_FAST_FORWARD = 4,
   USER_EVENT_LOAD_REWIND = 5,
+  USER_EVENT_PAUSE = 6,
+  USER_EVENT_FPS = 7,
 };
 
 typedef struct {
@@ -112,6 +124,20 @@ static SDL_Window *window;
 static RDP::CommandProcessor *processor;
 static SDL_WSIPlatform *wsi_platform;
 static WSI *wsi;
+static bool watching, graphics_ready, first_present, valid_scanout;
+static uint64_t rdram_waits;
+#ifdef __APPLE__
+static bool readback, diagnostics;
+static uint64_t field_index;
+// The Rust bridge rejects G64_TEST_DATA outside a marked temporary directory.
+// Simulate return paths only, never put the GPU into an invalid state.
+static bool test_present_failure;
+static bool test_failure(const char *stage) {
+  const char *requested = diagnostics && getenv("G64_TEST_DATA") ? getenv("G64_TEST_FAULT") : nullptr;
+  return requested && !strcmp(requested, stage);
+}
+#endif
+
 
 static RDP_DEVICE rdp_device;
 static bool crop_letterbox;
@@ -438,7 +464,14 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
     case USER_EVENT_LOAD_STATE:
       callback.load_state = true;
       break;
+    case USER_EVENT_PAUSE:
+      callback.paused = !callback.paused;
+      break;
+    case USER_EVENT_FPS:
+      display_fps = !display_fps;
+      break;
     case USER_EVENT_EXIT_GAME:
+      callback.paused = false;
       callback.emu_running = false;
       break;
     case USER_EVENT_FAST_FORWARD:
@@ -476,7 +509,7 @@ JoystickEvent get_joystick_event() {
 
 void rdp_idle() { processor->idle(); }
 
-static void rdp_new_processor() {
+static bool rdp_new_processor() {
   RDP::CommandProcessorFlags flags =
       RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_HIDDEN_RDRAM_BIT |
       RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_TMEM_BIT;
@@ -497,13 +530,17 @@ static void rdp_new_processor() {
   processor = new RDP::CommandProcessor(wsi->get_device(), gfx_info.RDRAM, 0,
                                         gfx_info.RDRAM_SIZE,
                                         gfx_info.RDRAM_SIZE / 2, flags);
+  if (!processor->device_is_supported())
+    return false;
   g_tmem = processor->get_tmem();
   if (!g_tmem) {
     LOGE("Failed to get tmem\n");
+    return false;
   }
   g_hidden_rdram = processor->begin_read_hidden_rdram();
   if (!g_hidden_rdram) {
     LOGE("Failed to get hidden_rdram\n");
+    return false;
   }
 
   bool single_threaded =
@@ -527,6 +564,7 @@ static void rdp_new_processor() {
   color_access = {};
   depth_reads = {};
   depth_writes = {};
+  return true;
 }
 
 static ImageHandle create_message_image(Vulkan::Device &device, int width,
@@ -550,19 +588,130 @@ static ImageHandle create_message_image(Vulkan::Device &device, int width,
   return handle;
 }
 
-bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+#ifdef __APPLE__
+// The standalone renderer has no Granite filesystem. Use its public cache
+// API, which checks the device UUID and checksum before reusing the payload.
+static std::string pipeline_cache_path;
+static constexpr size_t max_cache_bytes = 64 * 1024 * 1024;
+
+// Match the image dyld actually loaded to the executable's own Frameworks.
+static bool bundled_image(const char *name) {
+  namespace fs = std::filesystem;
+  std::error_code error;
+  char executable[PATH_MAX];
+  uint32_t size = sizeof(executable);
+  if (_NSGetExecutablePath(executable, &size))
+    return false;
+  auto expected = fs::path(executable).parent_path().parent_path() / "Frameworks" / name;
+  for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+    const char *image = _dyld_get_image_name(i);
+    if (image && fs::path(image).filename() == name && fs::equivalent(image, expected, error))
+      return true;
+  }
+  return false;
+}
+
+static const char *open_pipeline_cache(Vulkan::Device &device, const char *path) {
+  pipeline_cache_path.clear();
+  if (!path)
+    return "off";
+
+  std::vector<uint8_t> bytes;
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  const auto size = file.tellg();
+  if (size > 0 && size <= std::streamoff(max_cache_bytes)) {
+    bytes.resize(size_t(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char *>(bytes.data()), size))
+      bytes.clear();
+  }
+  const char *status = file && size > 0 ? "discarded" : "cold";
+  const auto &props = device.get_gpu_properties();
+  if (bytes.size() > VK_UUID_SIZE + sizeof(Util::Hash) &&
+      !memcmp(bytes.data(), props.pipelineCacheUUID, VK_UUID_SIZE)) {
+    Util::Hash expected;
+    memcpy(&expected, bytes.data() + VK_UUID_SIZE, sizeof(expected));
+    Util::Hasher hasher;
+    constexpr size_t offset = VK_UUID_SIZE + sizeof(expected);
+    hasher.data(bytes.data() + offset, bytes.size() - offset);
+    if (hasher.get() == expected)
+      status = "warm";
+  }
+  if (!device.init_pipeline_cache(bytes.data(), bytes.size())) {
+    if (bytes.empty() || !device.init_pipeline_cache(nullptr, 0))
+      return "off";
+    status = "discarded";
+  }
+  pipeline_cache_path = path;
+  return status;
+}
+
+static void save_pipeline_cache(Vulkan::Device &device) {
+  if (pipeline_cache_path.empty())
+    return;
+  auto path = std::move(pipeline_cache_path);
+  pipeline_cache_path.clear();
+  const auto size = device.get_pipeline_cache_size();
+  if (!size || size > max_cache_bytes)
+    return;
+  std::vector<uint8_t> bytes(size);
+  if (!device.get_pipeline_cache_data(bytes.data(), bytes.size()))
+    return;
+
+  const auto tmp = path + "." + std::to_string(getpid()) + ".tmp";
+  std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+  file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+  file.close();
+  if (!file || std::rename(tmp.c_str(), path.c_str()) != 0)
+    std::remove(tmp.c_str());
+}
+#endif
+
+#ifdef G64_KOSMICKRISP
+static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles &handles) {
+  const bool mesa = gfx_info.expected_driver == VK_DRIVER_ID_MESA_KOSMICKRISP;
+  bool configure = mesa;
+  ContextOptions options = {};
+  options.lean_memory_mode = mesa;
+#ifdef G64_PROFILE
+  AppleProfile::active = diagnostics && getenv("G64_TEST_DATA");
+  if (AppleProfile::active) {
+    if (const char *value = getenv("G64_PROFILE_STRIDE"))
+      AppleProfile::readback_period = unsigned(std::max(1, atoi(value)));
+    AppleProfile::trace = SDL_GetHintBoolean("G64_PROFILE_TRACE", false);
+    options.lean_memory_mode = mesa && SDL_GetHintBoolean("G64_PROFILE_LEAN", true);
+    options.memory_priorities = !(mesa && SDL_GetHintBoolean("G64_PROFILE_POOL", false));
+    printf("G64_V1 PROFILE %d %d\n", options.lean_memory_mode, !options.memory_priorities);
+  }
+  configure |= AppleProfile::trace;
+#endif
+  if (!configure)
+    return surface.init_simple(1, handles);
+  if (!surface.init_context_from_platform(1, handles))
+    return false;
+#ifdef G64_PROFILE
+  if (AppleProfile::trace)
+    AppleTrace::install(surface.get_context());
+#endif
+  auto device = Util::make_handle<Vulkan::Device>();
+  device->set_context(surface.get_context(), options);
+  return surface.init_device(std::move(device)) && surface.init_surface_swapchain();
+}
+#endif
+
+static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *font,
               size_t font_size, uint32_t save_state_slot,
-              bool enable_speedlimiter) {
+              bool enable_speedlimiter, const char *cache_path) {
   memset(&rdp_device, 0, sizeof(RDP_DEVICE));
   memset(&callback, 0, sizeof(CALL_BACK));
 
   window = (SDL_Window *)_window;
   SDL_SyncWindow(window);
-  bool result = SDL_AddEventWatch(sdl_event_filter, nullptr);
-  if (!result) {
-    LOGE("Could not add event watch.\n");
-    return false;
-  }
+  graphics_ready = first_present = valid_scanout = false;
+  rdram_waits = 0;
+  watching = SDL_AddEventWatch(sdl_event_filter, nullptr);
+  if (!watching)
+    return "event-watch";
 
   gfx_info = _gfx_info;
 
@@ -586,26 +735,55 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
     wsi->set_present_mode(PresentMode::UnlockedMaybeTear);
   }
   wsi->set_backbuffer_srgb(false);
+#ifdef __APPLE__
+  diagnostics = gfx_info.expected_driver && SDL_GetHintBoolean("G64_DIAGNOSTICS", false);
+  test_present_failure = test_failure("present");
+  readback = diagnostics && SDL_GetHintBoolean("G64_READBACK", false);
+  field_index = 0;
+  if (readback)
+    wsi->set_extra_usage_flags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+#endif
   Context::SystemHandles handles = {};
-  if (!::Vulkan::Context::init_loader(
-          (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr())) {
-    LOGE("Failed to init vulkan loader.\n");
-    rdp_close();
-    return false;
+  auto get_proc = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+  if (!get_proc || !::Vulkan::Context::init_loader(get_proc))
+    return "loader";
+#ifdef G64_KOSMICKRISP
+  if (!init_apple_device(*wsi, handles))
+#else
+  if (!wsi->init_simple(1, handles))
+#endif
+    return "surface";
+#ifdef __APPLE__
+  auto &device = wsi->get_device();
+  const auto &features = device.get_device_features();
+  const auto &props = device.get_gpu_properties();
+  if (gfx_info.expected_driver) {
+    if (test_failure("surface"))
+      return "surface";
+    bool bundled = gfx_info.expected_driver == VK_DRIVER_ID_MESA_KOSMICKRISP &&
+                   bundled_image("libvulkan.1.dylib") && bundled_image("libvulkan_kosmickrisp.dylib");
+#ifdef G64_INTERNAL_MOLTENVK
+    if (gfx_info.expected_driver == VK_DRIVER_ID_MOLTENVK)
+      bundled = bundled_image("libMoltenVK.dylib");
+#endif
+    if (test_failure("identity") || !features.supports_driver_properties ||
+        uint32_t(features.driver_id) != gfx_info.expected_driver || !bundled)
+      return "identity";
+    if (test_failure("storage") || !features.vk11_features.storageBuffer16BitAccess ||
+        !features.vk12_features.storageBuffer8BitAccess)
+      return "storage";
+    auto alignment = features.host_memory_properties.minImportedHostPointerAlignment;
+    if (features.supports_external_memory_host &&
+        (!alignment || uintptr_t(gfx_info.RDRAM) % alignment || gfx_info.RDRAM_SIZE % alignment) &&
+        SDL_GetHintBoolean("PARALLEL_RDP_ALLOW_EXTERNAL_HOST", true))
+      return "alignment";
   }
-  if (!wsi->init_simple(1, handles)) {
-    LOGE("Failed to init parallel-rdp.\n");
-    rdp_close();
-    return false;
-  }
-
-  rdp_new_processor();
-
-  if (!processor->device_is_supported()) {
-    LOGE("Failed to init parallel-rdp processor.\n");
-    rdp_close();
-    return false;
-  }
+  auto cache = open_pipeline_cache(device, cache_path);
+  if (test_failure("processor"))
+    return "processor";
+#endif
+  if (!rdp_new_processor())
+    return "processor";
 
   message_font =
       TTF_OpenFontIO(SDL_IOFromConstMem(font, font_size), true,
@@ -614,14 +792,35 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
       TTF_OpenFontIO(SDL_IOFromConstMem(font, font_size), true,
                      achievement_challenge_indicator_font_size *
                          SDL_GetWindowDisplayScale(window));
-  if (!message_font || !achievement_challenge_indicator_font) {
-    LOGE("Failed to init fonts.\n");
-    rdp_close();
-    return false;
+  if (!message_font || !achievement_challenge_indicator_font)
+    return "font";
+#ifdef __APPLE__
+  if (test_failure("acquire"))
+    return "acquire";
+#endif
+  if (!wsi->begin_frame())
+    return "acquire";
+  graphics_ready = true;
+#ifdef __APPLE__
+  if (gfx_info.expected_driver) {
+    const auto &queues = device.get_queue_info();
+    printf("G64_V1 GPU %u %u.%u.%u %s %s %s %s | %s | %s\n",
+           unsigned(features.driver_id), VK_API_VERSION_MAJOR(props.apiVersion),
+           VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion),
+           processor->is_rdram_host_coherent() ? "import" : "copy", cache,
+           queues.family_indices[QUEUE_INDEX_COMPUTE] == queues.family_indices[QUEUE_INDEX_GRAPHICS]
+             ? "shared-family" : "separate-families",
+           features.vk12_features.timelineSemaphore ? "timeline" : "fences",
+           props.deviceName, features.vk12_props.driverInfo);
+    if (diagnostics) {
+      printf("G64_V1 ALLOCATOR %s\n", device.get_context_options().lean_memory_mode ? "lean" : "normal");
+      printf("G64_V1 CAPS %u %u %u %u %u\n", features.vk11_props.subgroupSize,
+             features.vk12_features.shaderInt8, features.enabled_features.shaderInt16,
+             features.vk13_features.synchronization2, unsigned(device.get_swapchain_view().get_format()));
+    }
+    fflush(stdout);
   }
-
-  wsi->begin_frame();
-
+#endif
   callback.emu_running = true;
   callback.enable_speedlimiter = enable_speedlimiter;
   callback.paused = false;
@@ -637,11 +836,27 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
   achievement_progress_indicator_image = Vulkan::ImageHandle();
   fps_image = Vulkan::ImageHandle();
   display_fps = false;
+  return nullptr;
+}
 
-  return true;
+const char *rdp_init(void *win, GFX_INFO info, const void *font, size_t size,
+                     uint32_t slot, bool limiter, const char *cache_path) {
+  const char *error = "processor";
+  try {
+    error = init_graphics(win, info, font, size, slot, limiter, cache_path);
+  } catch (...) {
+    graphics_ready = false;
+  }
+  if (error)
+    rdp_close();
+  return error;
 }
 
 void rdp_close() {
+  if (graphics_ready && gfx_info.expected_driver) {
+    printf("G64_V1 WAITS %llu\n", (unsigned long long)rdram_waits);
+    fflush(stdout);
+  }
   display_fps = false;
 
   g_tmem = nullptr;
@@ -665,6 +880,13 @@ void rdp_close() {
     processor = nullptr;
   }
   if (wsi) {
+#ifdef __APPLE__
+    if (graphics_ready && !pipeline_cache_path.empty()) {
+      try { save_pipeline_cache(wsi->get_device()); }
+      catch (...) { LOGW("Skipping pipeline cache write.\n"); }
+    }
+    pipeline_cache_path.clear();
+#endif
     delete wsi;
     wsi = nullptr;
   }
@@ -673,7 +895,9 @@ void rdp_close() {
     wsi_platform = nullptr;
   }
 
-  SDL_RemoveEventWatch(sdl_event_filter, nullptr);
+  if (watching)
+    SDL_RemoveEventWatch(sdl_event_filter, nullptr);
+  watching = graphics_ready = false;
 }
 
 static void calculate_viewport(float *x, float *y, float *width, float *height,
@@ -785,6 +1009,7 @@ static void render_frame(Vulkan::Device &device) {
   }
 
   Vulkan::ImageHandle image = processor->scanout(options);
+  valid_scanout = bool(image);
 
   Vulkan::ResourceLayout vertex_layout = {};
   Vulkan::ResourceLayout fragment_layout = {};
@@ -867,6 +1092,17 @@ static void render_frame(Vulkan::Device &device) {
 
     cmd->end_render_pass();
   }
+#ifdef __APPLE__
+#ifdef G64_PROFILE
+  const auto period = AppleProfile::readback_period;
+#else
+  constexpr unsigned period = 30;
+#endif
+  if (readback && image && (field_index % period == 0 || !first_present)) {
+    AppleReadback::submit(device, cmd, *image, field_index);
+    return;
+  }
+#endif
   device.submit(cmd);
 }
 
@@ -876,12 +1112,18 @@ void rdp_set_vi_register(uint32_t reg, uint32_t value) {
 
 void rdp_render_frame() {
   auto &device = wsi->get_device();
+#ifdef G64_PROFILE
+  const auto start = SDL_GetTicksNS();
+#endif
   render_frame(device);
+#ifdef G64_PROFILE
+  AppleProfile::render_ns += SDL_GetTicksNS() - start;
+#endif
 }
 
-void rdp_update_screen() {
+bool rdp_update_screen() {
   if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
-    return;
+    return true;
   }
 #ifdef __ANDROID__
   SDL_PropertiesID props = SDL_GetWindowProperties(window);
@@ -889,13 +1131,43 @@ void rdp_update_screen() {
       props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
   if (android_pointer && wsi_platform->is_surface_valid()) {
 #endif
-    wsi->end_frame();
-    wsi->begin_frame();
+#ifdef G64_PROFILE
+    const auto start = SDL_GetTicksNS();
+#endif
+    bool success = wsi->end_frame() && wsi->begin_frame();
+#ifdef G64_PROFILE
+    AppleProfile::present_ns += SDL_GetTicksNS() - start;
+#endif
+#ifdef __APPLE__
+    if (test_present_failure && first_present)
+      success = false;
+#endif
+    if (!success) {
+      graphics_ready = callback.emu_running = false;
+      return false;
+    }
+#ifdef __APPLE__
+    if (diagnostics) {
+#ifdef G64_PROFILE
+      AppleProfile::sample(wsi->get_device(), field_index, rdram_waits);
+#endif
+      printf("G64_V1 FIELD %llu %llu %d\n", (unsigned long long)field_index++,
+             (unsigned long long)SDL_GetTicksNS(), valid_scanout);
+      fflush(stdout);
+    }
+#endif
+    if (gfx_info.expected_driver && valid_scanout && !first_present &&
+        wsi->get_last_submitted_present_id()) {
+      first_present = true;
+      puts("G64_V1 PRESENT");
+      fflush(stdout);
+    }
 #ifdef __ANDROID__
   } else {
     SDL_PumpEvents();
   }
 #endif
+  return true;
 }
 
 CALL_BACK rdp_check_callback() {
@@ -921,10 +1193,19 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
   uint64_t stamp = rdram_tracker.conflict(address, length, write);
   if (stamp <= completed)
     return;
+#ifdef G64_PROFILE
+  // Include the submission that resolves the hazard. Leave the common,
+  // conflict-free path alone.
+  const auto start = SDL_GetTicksNS();
+#endif
   // Signal the queued commands if they haven't been submitted yet.
   if (stamp > processor->get_timeline_value())
     processor->signal_timeline();
+  ++rdram_waits;
   processor->wait_for_timeline(stamp);
+#ifdef G64_PROFILE
+  AppleProfile::conflict_ns += SDL_GetTicksNS() - start;
+#endif
 }
 
 size_t rdp_state_size() {
@@ -1157,10 +1438,16 @@ uint64_t rdp_process_commands(uint64_t now) {
     if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
       rdp_add_busy(RDP_SYNC_CLOCKS);
     } else if (command >= 0x08 && command <= 0x0F) {
+#ifdef G64_PROFILE
+      AppleProfile::triangles++;
+#endif
       rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                    rdp_pixel_clocks(rdp_triangle_pixels(
                        &rdp_device.cmd_data[2 * rdp_device.cmd_cur])));
     } else if (command == 0x24 || command == 0x25) { // TextureRectangle(Flip)
+#ifdef G64_PROFILE
+      AppleProfile::rectangles++;
+#endif
       rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                    rdp_pixel_clocks(rdp_rectangle_pixels(w1, w2)) +
                    rdp_rectangle_rows(w1, w2) * RDP_SCANLINE_CLOCKS);

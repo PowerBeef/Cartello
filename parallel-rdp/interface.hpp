@@ -23,6 +23,7 @@ typedef struct {
   uint32_t upscale;
   bool ssaa;
   bool crt;
+  uint32_t expected_driver; // Zero keeps platform selection unrestricted.
 } GFX_INFO;
 
 typedef struct {
@@ -52,12 +53,13 @@ typedef enum {
   MESSAGE_LONG = 6000,
 } MESSAGE_LENGTH;
 
-bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+// Null means success. Errors are static stage names owned by the renderer.
+const char *rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
               size_t font_size, uint32_t save_state_slot,
-              bool enable_speedlimiter);
+              bool enable_speedlimiter, const char *cache_path);
 void rdp_close();
 void rdp_set_vi_register(uint32_t reg, uint32_t value);
-void rdp_update_screen();
+bool rdp_update_screen();
 void rdp_render_frame();
 CALL_BACK rdp_check_callback();
 uint64_t rdp_process_commands(uint64_t now);

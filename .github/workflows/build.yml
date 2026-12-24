@@ -176,70 +176,78 @@ jobs:
           overwrite: true
 
   build-macos:
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: macos-aarch64
-            llvm: ARM64
+    # Never send pull requests to the manual graphics qualification runner.
+    runs-on: ${{ github.ref_type == 'tag' && (vars.MACOS_RELEASE_RUNNER || 'macos-latest') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          target: ${{ matrix.target }}
+          target: aarch64-apple-darwin
           cache: ${{ github.ref_type != 'tag' }}
-      - name: Set LLVM_VERSION
-        run:
-          echo "LLVM_VERSION=$(rustc --version --verbose | grep "LLVM version" | cut
-          -d':' -f2 | xargs)" >> $GITHUB_ENV
-      - name: Install LLVM and Clang
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: ${{ env.LLVM_VERSION }}
-          force-url:
-            https://github.com/llvm/llvm-project/releases/download/llvmorg-${{
-            env.LLVM_VERSION }}/LLVM-${{ env.LLVM_VERSION }}-macOS-${{
-            matrix.llvm }}.tar.xz
-      - name: Build
-        run: |
-          brew install cargo-bundle
-          brew install molten-vk
-          cargo build --profile ${{ env.BUILD_PROFILE }} --no-default-features -v --target=${{ matrix.target }}
-          mv target/${{ matrix.target }}/${{ env.BUILD_DIR }}/gopher64 target/${{ matrix.target }}/${{ env.BUILD_DIR }}/gopher64-cli
-          "$(brew --prefix cargo-bundle)/bin/cargo-bundle" --profile ${{ env.BUILD_PROFILE }} --target=${{ matrix.target }} --format osx
-          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/gopher64-cli target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app/Contents/MacOS/gopher64-cli
+      - name: Compile the portable core on non-release builds
+        if: github.ref_type != 'tag'
         env:
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
-      - name: Sign Bundle Dev
-        if: ${{ github.ref_type != 'tag' }}
+          AR: /usr/bin/ar
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: /usr/bin/clang
+          RUSTFLAGS: "-C target-cpu=apple-m1 -C link-arg=-Wl,-headerpad_max_install_names"
         run: |
-          codesign -f --entitlements data/macos/entitlements_dev.plist --deep --timestamp --options runtime -s - target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          cargo build --locked --lib --no-default-features --features kosmickrisp --target aarch64-apple-darwin
+      - name: Build the KosmicKrisp-only app
+        if: github.ref_type == 'tag'
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          [[ $(uname -m) == arm64 && ${sdk%%.*} -ge 27 ]] || {
+            echo "Set MACOS_RELEASE_RUNNER to an Apple silicon runner with Xcode 27 or later."
+            exit 1
+          }
+          brew install cmake ninja pkgconf python@3.14 llvm
+          export PATH="$(brew --prefix python@3.14)/libexec/bin:$PATH"
+          echo "$(brew --prefix python@3.14)/libexec/bin" >> "$GITHUB_PATH"
+          ./macOS/build.sh
       - name: Import Codesign Certs
-        if: ${{ github.ref_type == 'tag' }}
+        if: github.ref_type == 'tag'
         uses: apple-actions/import-codesign-certs@v7
         with:
           p12-file-base64: ${{ secrets.APPLE_CERTIFICATES_FILE_BASE64 }}
           p12-password: ${{ secrets.APPLE_CERTIFICATES_PASSWORD }}
-      - name: Sign Bundle Release
-        if: ${{ github.ref_type == 'tag' }}
+      - name: Sign and notarize the public app
+        if: github.ref_type == 'tag'
+        env:
+          SIGN_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          codesign -f --timestamp --options runtime -s "${{ secrets.APPLE_DEVELOPER_ID }}" target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app/Contents/Frameworks/libMoltenVK.dylib
-          codesign -f --entitlements data/macos/entitlements_child.plist --timestamp --options runtime -s "${{ secrets.APPLE_DEVELOPER_ID }}" target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app/Contents/MacOS/gopher64-cli
-          codesign -f --entitlements data/macos/entitlements_prod.plist --timestamp --options runtime -s "${{ secrets.APPLE_DEVELOPER_ID }}" target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app
-          zip -r gopher64-${{ matrix.arch }}.zip target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app
-          xcrun notarytool submit --wait --apple-id "${{ secrets.APPLE_ID }}" --team-id "${{ secrets.APPLE_DEVELOPER_ID }}" --password "${{ secrets.APPLE_APP_PASSWORD }}" gopher64-${{ matrix.arch }}.zip
-          xcrun stapler staple target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx/Gopher64.app
-      - name: Upload file
-        if: ${{ github.ref_type == 'tag' }}
+          app=target/Gopher64.app
+          contents="$app/Contents"
+          python3 macOS/Dependencies/package.py check "$contents" user
+          python3 macOS/Dependencies/package.py audit "$contents" user
+          for lib in "$contents"/Frameworks/*.dylib; do
+            codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" "$lib"
+          done
+          # Developer ID signing changes the core hash before sealing Resources.
+          python3 macOS/Dependencies/package.py record "$contents" user
+          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_child.plist "$contents/MacOS/Gopher64Player"
+          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_prod.plist "$app"
+          team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          python3 -B macOS/Dependencies/archive.py
+          xcrun notarytool submit --wait --apple-id "$APPLE_ID" --team-id "$team" --password "$APPLE_APP_PASSWORD" target/Gopher64-macOS-arm64.zip
+          xcrun stapler staple "$app"
+          python3 -B macOS/Dependencies/archive.py
+          mv target/Gopher64-macOS-arm64.zip target/gopher64-macos-aarch64.zip
+      - name: Upload the verified macOS archive
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-${{ matrix.arch }}
-          path: target/${{ matrix.target }}/${{ env.BUILD_DIR }}/bundle/osx
+          name: gopher64-macos-aarch64
+          path: target/gopher64-macos-aarch64.zip
+          archive: false
+          if-no-files-found: error
 
   build-android:
     runs-on: ${{ matrix.os }}

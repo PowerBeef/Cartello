@@ -31,15 +31,96 @@ fn build_gfx_info(device: &mut device::Device, netplay: bool) -> GFX_INFO {
         upscale: device.ui.config.video.upscale,
         ssaa: device.ui.config.video.ssaa,
         crt: device.ui.config.video.crt,
+        #[cfg(target_os = "macos")]
+        expected_driver: device.ui.apple.map_or(0, |a| a.driver),
+        #[cfg(not(target_os = "macos"))]
+        expected_driver: 0,
     }
 }
 
-pub fn init(device: &mut device::Device, netplay: bool) {
-    ui::sdl_init(sdl3_sys::init::SDL_INIT_VIDEO);
-    ui::ttf_init();
+#[derive(Debug)]
+pub struct GraphicsFailure {
+    pub stage: String,
+    pub status: i32,
+}
 
-    unsafe {
-        std::env::set_var("PARALLEL_RDP_SINGLE_THREADED_COMMAND", "1");
+impl std::fmt::Display for GraphicsFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Graphics error {} at {}", self.status, self.stage)
+    }
+}
+
+impl std::error::Error for GraphicsFailure {}
+
+pub fn failure(stage: &str) -> std::io::Error {
+    let status = match stage {
+        "driver" | "loader" => 20,
+        "identity" | "storage" | "alignment" => 21,
+        "present" => 23,
+        _ => 22,
+    };
+    std::io::Error::other(GraphicsFailure {
+        stage: stage.into(),
+        status,
+    })
+}
+
+fn sdl_failure(stage: &str) -> std::io::Error {
+    let message = sdl3_sys::error::SDL_GetError();
+    if !message.is_null() {
+        eprintln!(
+            "{stage}: {}",
+            unsafe { std::ffi::CStr::from_ptr(message) }.to_string_lossy()
+        );
+    }
+    failure(stage)
+}
+
+#[cfg(target_os = "macos")]
+fn load_driver(driver: u32) -> std::io::Result<()> {
+    let (library, _) = ui::apple::driver_files(driver).ok_or_else(|| failure("driver"))?;
+    let path = std::env::current_exe().map_err(|_| failure("driver"))?;
+    let path = path
+        .parent()
+        .and_then(|p| p.parent())
+        .ok_or_else(|| failure("driver"))?
+        .join("Frameworks")
+        .join(library);
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| failure("driver"))?;
+    if !unsafe { sdl3_sys::vulkan::SDL_Vulkan_LoadLibrary(path.as_ptr()) } {
+        return Err(sdl_failure("driver"));
+    }
+    Ok(())
+}
+
+pub fn init(device: &mut device::Device, netplay: bool) -> std::io::Result<()> {
+    if !ui::try_sdl_init(sdl3_sys::init::SDL_INIT_VIDEO) {
+        return Err(sdl_failure("video"));
+    }
+    if !ui::try_ttf_init() {
+        return Err(sdl_failure("font"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(session) = device.ui.apple {
+        load_driver(session.driver)?;
+    }
+    if let Err(error) = create_window(device, netplay) {
+        destroy_window(&device.ui);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let native = device.ui.apple.is_some();
+    #[cfg(not(target_os = "macos"))]
+    let native = false;
+    if !native {
+        unsafe {
+            std::env::set_var("PARALLEL_RDP_SINGLE_THREADED_COMMAND", "1");
+        }
     }
 
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
@@ -67,6 +148,10 @@ pub fn init(device: &mut device::Device, netplay: bool) {
         | sdl3_sys::video::SDL_WINDOW_RESIZABLE
         | sdl3_sys::video::SDL_WINDOW_INPUT_FOCUS;
 
+    #[cfg(target_os = "macos")]
+    if device.ui.apple.is_some() {
+        flags |= sdl3_sys::video::SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    }
     if device.ui.video.fullscreen {
         flags |= sdl3_sys::video::SDL_WINDOW_FULLSCREEN;
     }
@@ -77,6 +162,9 @@ pub fn init(device: &mut device::Device, netplay: bool) {
         2
     };
 
+    // Internal rendering resolution is independent of Cocoa window points.
+    #[cfg(target_os = "macos")]
+    let scale = if device.ui.apple.is_some() { 2 } else { scale };
     let (window_width, window_height) = if device.cart.pal {
         (
             if device.ui.video.widescreen {
@@ -101,85 +189,86 @@ pub fn init(device: &mut device::Device, netplay: bool) {
         sdl3_sys::video::SDL_CreateWindow(window_title.as_ptr(), window_width, window_height, flags)
     };
     if device.ui.video.window.is_null() {
-        let err = sdl3_sys::error::SDL_GetError();
-        panic!(
-            "Could not create window: {}",
-            if err.is_null() {
-                "Unknown error"
-            } else {
-                unsafe { std::ffi::CStr::from_ptr(err).to_str().unwrap() }
-            }
-        );
+        return Err(sdl_failure("window"));
     }
     if !unsafe { sdl3_sys::video::SDL_ShowWindow(device.ui.video.window) } {
-        let err = sdl3_sys::error::SDL_GetError();
-        panic!(
-            "Could not show window: {}",
-            if err.is_null() {
-                "Unknown error"
-            } else {
-                unsafe { std::ffi::CStr::from_ptr(err).to_str().unwrap() }
-            }
-        );
+        return Err(sdl_failure("show"));
     }
     unsafe {
         sdl3_sys::everything::SDL_HideCursor();
     }
 
     let gfx_info = build_gfx_info(device, netplay);
+    #[cfg(target_os = "macos")]
+    let cache_path = device.ui.apple.and_then(|session| {
+        let (_, name) = ui::apple::driver_files(session.driver)?;
+        let path = device.ui.dirs.cache_dir.join(name);
+        std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()
+    });
+    #[cfg(not(target_os = "macos"))]
+    let cache_path: Option<std::ffi::CString> = None;
 
     unsafe {
         let font_bytes = include_bytes!("../../data/ui/RobotoMono-Regular.ttf");
-        if !rdp_init(
+        let error = rdp_init(
             device.ui.video.window as *mut std::ffi::c_void,
             gfx_info,
             font_bytes.as_ptr() as *const std::ffi::c_void,
             font_bytes.len(),
             device.ui.storage.save_state_slot,
             device.ui.speed_limiter.enabled,
-        ) {
-            panic!("Failed to init parallel-rdp.");
+            cache_path.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+        );
+        if !error.is_null() {
+            return Err(failure(
+                std::ffi::CStr::from_ptr(error)
+                    .to_str()
+                    .unwrap_or("renderer"),
+            ));
         }
     }
 
-    fps_counter(&mut device.ui);
+    device.ui.video.sample_start = Some(std::time::Instant::now());
+    if native {
+        println!("G64_V1 INITIALIZED");
+    }
+    Ok(())
 }
 
-fn fps_counter(ui: &mut ui::Ui) {
-    let mut fps_rx = ui.video.fps_rx.take().unwrap();
-    let mut vis_rx = ui.video.vis_rx.take().unwrap();
-    tokio::spawn(async move {
-        loop {
-            let mut fps: u32 = 0;
-            let mut vis: u32 = 0;
-            loop {
-                match fps_rx.try_recv() {
-                    Ok(_fps_update) => fps += 1,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
-                }
-            }
-            loop {
-                match vis_rx.try_recv() {
-                    Ok(_vis_update) => vis += 1,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
-                }
-            }
-            unsafe { rdp_set_fps(fps, vis) };
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-    });
+// Both counters are written by the emulation thread. Keep the overlay update
+// there too, so it never races renderer shutdown or queues one message per VI.
+pub fn record_field(video: &mut ui::Video) {
+    video.fields += 1;
+    let now = std::time::Instant::now();
+    let start = video.sample_start.get_or_insert(now);
+    let elapsed = now.duration_since(*start).as_secs_f64();
+    if elapsed >= 1.0 {
+        let rate = |count: u32| (count as f64 / elapsed).round() as u32;
+        unsafe { rdp_set_fps(rate(video.frames), rate(video.fields)) };
+        video.frames = 0;
+        video.fields = 0;
+        *start = now;
+    }
 }
 
 pub fn close(ui: &ui::Ui) {
+    unsafe { rdp_close() };
+    destroy_window(ui);
+}
+
+fn destroy_window(ui: &ui::Ui) {
     unsafe {
-        rdp_close();
-        sdl3_sys::video::SDL_DestroyWindow(ui.video.window);
+        if !ui.video.window.is_null() {
+            sdl3_sys::video::SDL_DestroyWindow(ui.video.window);
+        }
+        #[cfg(target_os = "macos")]
+        if ui.apple.is_some() {
+            sdl3_sys::vulkan::SDL_Vulkan_UnloadLibrary();
+        }
     }
 }
 
-pub fn update_screen() {
+pub fn update_screen() -> bool {
     unsafe { rdp_update_screen() }
 }
 
@@ -217,13 +306,26 @@ pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
         unsafe { sdl3_sys::events::SDL_PumpEvents() };
         ui::input::get(ui, 0); // to gather hotkey input
         retroachievements::do_idle();
+        #[cfg(target_os = "macos")]
+        if let Some(apple) = ui.apple {
+            apple.dispatch_command();
+        }
         let callback = unsafe { rdp_check_callback() };
+        // A menu or controller request while paused must still reach the
+        // next savestate processing pass.
+        ui.savestate.save_state |= callback.save_state;
+        ui.savestate.load_state |= callback.load_state;
+        ui.savestate.load_rewind |= callback.load_rewind && ui.config.emulation.rewind;
         paused = callback.paused;
         frame_advance = callback.frame_advance;
     }
 }
 
 pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(apple) = device.ui.apple {
+        apple.dispatch_command();
+    }
     let mut speed_limiter_toggled = false;
     let callback = unsafe { rdp_check_callback() };
     device.cpu.running = callback.emu_running;

@@ -170,7 +170,7 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
             reprogram_vertical_interrupt(device, now);
         }
         VI_ORIGIN_REG if changed != 0 && !netplay::in_rollback(device.netplay.as_ref()) => {
-            let _ = device.ui.video.fps_tx.as_ref().unwrap().send(true);
+            device.ui.video.frames += 1;
         }
         _ => {}
     }
@@ -203,9 +203,13 @@ pub fn update_screen(device: &mut device::Device) {
     }
 
     if !in_rollback {
-        ui::video::update_screen();
+        if !ui::video::update_screen() {
+            device.ui.video.graphics_failed = true;
+            device.cpu.running = false;
+            return;
+        }
         device.ui.speed_limiter.frame_counter += 1;
-        let _ = device.ui.video.vis_tx.as_ref().unwrap().send(true);
+        ui::video::record_field(&mut device.ui.video);
     }
 
     // Loading restores CPU state, so don't let a pending load undo a stop.
@@ -224,6 +228,7 @@ pub fn update_screen(device: &mut device::Device) {
         } else {
             let seconds = frame_time(device);
             ui::video::pause_loop(&mut device.ui, seconds);
+            reset_pace_deadline(device);
         }
     }
 }

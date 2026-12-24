@@ -180,6 +180,7 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
             let queued_frames = queued as f64 / bytes_per_video_frame;
             // Resampling retains input bytes even after all playable output is consumed.
             let starved = available == 0;
+            audio.starvation_count += u64::from(starved);
             // Test the existing backlog: a large arriving DMA block alone is
             // not evidence that playback has fallen behind.
             let overrun = queued_frames > MAX_FRAMES;

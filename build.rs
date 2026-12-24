@@ -27,10 +27,7 @@ fn main() {
         .flag("-Wno-missing-field-initializers")
         .flag("-Wno-unused-function")
         .file("parallel-rdp/parallel-rdp-standalone/parallel-rdp/command_ring.cpp")
-        .file("parallel-rdp/parallel-rdp-standalone/parallel-rdp/rdp_device.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/parallel-rdp/rdp_dump_write.cpp")
-        .file("parallel-rdp/parallel-rdp-standalone/parallel-rdp/rdp_renderer.cpp")
-        .file("parallel-rdp/parallel-rdp-standalone/parallel-rdp/video_interface.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/breadcrumbs.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/buffer.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/buffer_pool.cpp")
@@ -45,7 +42,6 @@ fn main() {
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/fence_manager.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/image.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/indirect_layout.cpp")
-        .file("parallel-rdp/parallel-rdp-standalone/vulkan/memory_allocator.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/pipeline_cache.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/pipeline_event.cpp")
         .file("parallel-rdp/parallel-rdp-standalone/vulkan/query_pool.cpp")
@@ -119,6 +115,72 @@ fn main() {
 
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    // The three users include "shaders/slangmosh.hpp" relative to their
+    // source files. Stage them together, leaving the pinned submodule clean.
+    let rdp = std::path::Path::new("parallel-rdp/parallel-rdp-standalone/parallel-rdp");
+    println!("cargo:rerun-if-env-changed=G64_APPLE_NATIVE");
+    println!("cargo:rerun-if-env-changed=G64_PROFILE_BUILD");
+    let native = os == "macos"
+        && arch == "aarch64"
+        && std::env::var("G64_APPLE_NATIVE").as_deref() == Ok("1");
+    let staged = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let allocator = rdp.parent().unwrap().join("vulkan/memory_allocator.cpp");
+    if native && std::env::var_os("CARGO_FEATURE_KOSMICKRISP").is_some() {
+        rdp_build.define("G64_KOSMICKRISP", None);
+        if std::env::var_os("CARGO_FEATURE_INTERNAL_MOLTENVK").is_some() {
+            rdp_build.define("G64_INTERNAL_MOLTENVK", None);
+        }
+        if std::env::var("G64_PROFILE_BUILD").as_deref() == Ok("1") {
+            rdp_build.define("G64_PROFILE", None);
+        }
+        // Keep Granite pinned. Fail the build on an ambiguous hook after a submodule update.
+        let mut source = std::fs::read_to_string(&allocator).unwrap();
+        let init = "allocators.back()->set_global_allocator(this, i);";
+        let lean = "mem_req.memoryRequirements.size >= 2 * 1024 * 1024 && device->get_context_options().lean_memory_mode";
+        for (needle, suffix) in [
+            (
+                init,
+                "\n\t\tAppleAllocator::configure(*allocators.back(), *device);",
+            ),
+            (
+                lean,
+                " && !AppleAllocator::pool_image(*device, mode, mem_req.memoryRequirements.size)",
+            ),
+        ] {
+            assert_eq!(
+                source.matches(needle).count(),
+                1,
+                "Review Granite's image allocation policy"
+            );
+            source = source.replace(needle, &format!("{needle}{suffix}"));
+        }
+        let patched = staged.join("memory_allocator.cpp");
+        std::fs::write(
+            &patched,
+            format!("#include \"apple_allocator.hpp\"\n{source}"),
+        )
+        .unwrap();
+        rdp_build.include("parallel-rdp").file(patched);
+    } else {
+        rdp_build.file(allocator);
+    }
+    if native {
+        println!("cargo:rerun-if-changed=macOS/Dependencies/shaders.py");
+        let status = std::process::Command::new("python3")
+            .args(["macOS/Dependencies/shaders.py", "--out"])
+            .arg(staged.join("shaders"))
+            .status()
+            .expect("Native shader preparation needs python3");
+        assert!(status.success(), "Failed to prepare native shaders");
+    }
+    for unit in ["rdp_device.cpp", "rdp_renderer.cpp", "video_interface.cpp"] {
+        if native {
+            std::fs::copy(rdp.join(unit), staged.join(unit)).unwrap();
+            rdp_build.file(staged.join(unit));
+        } else {
+            rdp_build.file(rdp.join(unit));
+        }
+    }
     let opt_flag = if arch == "x86_64" {
         "-march=x86-64-v3"
     } else if arch == "aarch64" && os == "macos" {

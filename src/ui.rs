@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 pub mod android;
+#[cfg(target_os = "macos")]
+pub mod apple;
 pub mod audio;
 #[cfg(feature = "gui")]
 pub mod cheats;
@@ -72,6 +74,7 @@ pub struct Audio {
     pub audio_stream: *mut sdl3_sys::audio::SDL_AudioStream,
     pub gain: f32,
     pub frequency_ratio: f64,
+    pub starvation_count: u64,
     pub primary_buffer: Vec<i16>,
     pub silence_buffer: Vec<u8>,
 }
@@ -101,10 +104,10 @@ pub struct Video {
     pub window: *mut sdl3_sys::video::SDL_Window,
     pub fullscreen: bool,
     pub widescreen: bool,
-    pub fps_tx: Option<tokio::sync::mpsc::UnboundedSender<bool>>,
-    pub fps_rx: Option<tokio::sync::mpsc::UnboundedReceiver<bool>>,
-    pub vis_tx: Option<tokio::sync::mpsc::UnboundedSender<bool>>,
-    pub vis_rx: Option<tokio::sync::mpsc::UnboundedReceiver<bool>>,
+    pub frames: u32,
+    pub fields: u32,
+    pub sample_start: Option<std::time::Instant>,
+    pub graphics_failed: bool,
 }
 
 unsafe impl Send for Video {}
@@ -149,6 +152,8 @@ impl Default for SpeedLimiter {
 
 #[derive(Default)]
 pub struct Ui {
+    #[cfg(target_os = "macos")]
+    pub apple: Option<apple::Callbacks>,
     pub dirs: Dirs,
     pub config: config::Config,
     pub game_id: String,
@@ -184,29 +189,24 @@ pub fn sdl_hints() {
     }
 }
 
+pub fn try_sdl_init(flag: sdl3_sys::init::SDL_InitFlags) -> bool {
+    unsafe { sdl3_sys::init::SDL_WasInit(flag) != 0 || sdl3_sys::init::SDL_InitSubSystem(flag) }
+}
+
 pub fn sdl_init(flag: sdl3_sys::init::SDL_InitFlags) {
-    unsafe {
-        if sdl3_sys::init::SDL_WasInit(flag) == 0 && !sdl3_sys::init::SDL_InitSubSystem(flag) {
-            let err = sdl3_sys::error::SDL_GetError();
-            panic!(
-                "Could not initialize SDL subsystem: {}, {}",
-                u32::from(flag),
-                if err.is_null() {
-                    "Unknown error"
-                } else {
-                    std::ffi::CStr::from_ptr(err).to_str().unwrap()
-                }
-            );
-        }
-    }
+    assert!(
+        try_sdl_init(flag),
+        "Could not initialize SDL subsystem {}",
+        u32::from(flag)
+    );
+}
+
+pub fn try_ttf_init() -> bool {
+    unsafe { sdl3_ttf_sys::ttf::TTF_Init() }
 }
 
 pub fn ttf_init() {
-    unsafe {
-        if !sdl3_ttf_sys::ttf::TTF_Init() {
-            panic!("Could not initialize TTF");
-        }
-    }
+    assert!(try_ttf_init(), "Could not initialize TTF");
 }
 
 pub fn sdl_close() {
@@ -220,6 +220,14 @@ pub fn get_dirs() -> Dirs {
     #[cfg(target_os = "android")]
     return android::get_dirs();
 
+    #[cfg(target_os = "macos")]
+    if let Some(path) = apple::test_root() {
+        return Dirs {
+            config_dir: path.join("config"),
+            data_dir: path.join("data"),
+            cache_dir: path.join("cache"),
+        };
+    }
     #[cfg(not(target_os = "android"))]
     {
         let exe_path = std::env::current_exe().unwrap();
@@ -245,9 +253,9 @@ impl Ui {
     pub fn new() -> Ui {
         let dirs = get_dirs();
 
-        let (fps_tx, fps_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (vis_tx, vis_rx) = tokio::sync::mpsc::unbounded_channel();
         Ui {
+            #[cfg(target_os = "macos")]
+            apple: None,
             input: Input {
                 controllers: [
                     input::Controllers {
@@ -326,15 +334,7 @@ impl Ui {
                 frequency_ratio: 1.0,
                 ..Default::default()
             },
-            video: Video {
-                window: std::ptr::null_mut(),
-                fullscreen: false,
-                widescreen: false,
-                fps_tx: Some(fps_tx),
-                fps_rx: Some(fps_rx),
-                vis_tx: Some(vis_tx),
-                vis_rx: Some(vis_rx),
-            },
+            video: Video::default(),
             usb: Usb {
                 usb_tx: None,
                 cart_rx: None,

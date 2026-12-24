@@ -1,0 +1,13 @@
+{
+  "driverID": 28,
+  "mesa": "26.3.3",
+  "mesaSHA256": "36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025",
+  "llvm": "23.1",
+  "python": ["meson==1.13.1", "Mako==1.4.3", "MarkupSafe==3.0.4", "packaging==26.4", "PyYAML==6.0.5"],
+  "arm64_golden_gate": {
+    "vulkan-loader": ["1.4.370.0", "25eff1e1d311f2558ead0df7602d4a3073566eb9533ff64aaf010490a4dffa0d"],
+    "libclc": ["23.1.8", "0378e6f578174ca6025c41e04b15961aafe01e3a5f3669ccfb9be91c114050ae"],
+    "spirv-llvm-translator": ["23.1.4", "4f0336bbc9310cf2e946dea1c72394d3b8e4f199d9ed13803be394b1156cc719"],
+    "spirv-tools": ["1.4.370.0", "4307d253d7645408a3694cf0609bec605edf13225702f30db227c141479df77c"]
+  }
+}

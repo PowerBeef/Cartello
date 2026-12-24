@@ -1,4 +1,18 @@
-# gopher64
+# Gopher64 for Apple silicon
+
+This fork includes a native SwiftUI library and player for **macOS 27 or later**. The Mac app uses **Mesa KosmicKrisp** for every game. It bundles the Vulkan loader and driver. See the [build prerequisites](macOS/README.md#build) before compiling.
+
+```sh
+git submodule update --init --recursive
+./macOS/build.sh
+open target/Gopher64.app
+```
+
+Drag in a ROM or folder, or press **⌘O** to open and play. See the [Mac guide](macOS/README.md) for controller setup, build options and tests. The downloads and cross-platform build instructions below refer to upstream Gopher64.
+
+MoltenVK is reserved for the [internal comparison build](macOS/README.md#internal-comparison-build). See the [performance and rendering measurements](macOS/KosmicKrisp-Retest.md).
+
+## Upstream Gopher64
 Gopher64 is a cross-platform N64 emulator. Some notable features:
 * Rollback netplay
 * Homebrew support
@@ -15,10 +29,6 @@ Gopher64 is a cross-platform N64 emulator. Some notable features:
 
 Windows:
 * Standalone executable: [gopher64-windows-x86_64.exe](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-windows-x86_64.exe)
-
-MacOS:
-* App Bundle: [gopher64-macos-aarch64.zip](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-macos-aarch64.zip)
-* Homebrew: `brew install --cask gopher64`
 
 Linux:
 * Standalone executable: [gopher64-linux-x86_64](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-linux-x86_64)

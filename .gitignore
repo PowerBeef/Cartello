@@ -13,3 +13,8 @@ target/
 # Added by cargo
 
 /target
+
+# User-supplied cartridges and macOS Finder metadata
+/roms/
+/rom/
+.DS_Store

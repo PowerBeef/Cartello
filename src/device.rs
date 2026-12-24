@@ -18,6 +18,10 @@ use rand::{Rng, SeedableRng};
 use crate::{cheats, netplay, retroachievements, ui};
 use std::io::Read;
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+#[path = "compat/neon.rs"]
+mod neon;
+
 pub mod ai;
 pub mod cache;
 pub mod cart;
@@ -53,7 +57,7 @@ pub fn run_game(
     game_settings: ui::GameSettings,
     ra_config: retroachievements::RAConfig,
     netplay_config: Option<netplay::NetplayConfig>,
-) {
+) -> std::io::Result<()> {
     device.cpu.overclock = game_settings.overclock;
     if game_settings.disable_expansion_pak {
         device.rdram.size = 0x400000;
@@ -66,9 +70,13 @@ pub fn run_game(
     cart::rom::init(device, rom_contents); // cart needs to come before rdram
 
     // rdram pointer is shared with parallel-rdp and retroachievements
-    rdram::init(device);
+    rdram::init(device)?;
 
-    ui::video::init(device, netplay_config.is_some());
+    ui::video::init(device, netplay_config.is_some())?;
+    #[cfg(target_os = "macos")]
+    if device.ui.apple.is_some() {
+        println!("G64_V1 RUNNING");
+    }
     ui::audio::init(device);
     ui::input::init(device, netplay_config.is_some());
 
@@ -83,11 +91,15 @@ pub fn run_game(
             ui::input::close(&mut device.ui);
             ui::audio::close(&mut device.ui);
             ui::video::close(&device.ui);
-            return;
+            return Ok(());
         }
     }
 
     init_rng_rtc(device, game_settings.rng_seed);
+    #[cfg(target_os = "macos")]
+    if device.ui.apple.is_some() && ui::apple::test_root().is_some() {
+        device.cart.rtc_timestamp = 1_700_000_000;
+    }
 
     // must be after video init
     let (discord_watch_tx, discord_handle) = if ra_config.enabled && device.netplay.is_none() {
@@ -121,10 +133,16 @@ pub fn run_game(
     }
 
     cpu::run(device);
+    #[cfg(target_os = "macos")]
+    if device.ui.apple.is_some() && ui::apple::test_root().is_some() {
+        println!("G64_V1 AUDIO_EMPTY {}", device.ui.audio.starvation_count);
+    }
 
     retroachievements::unload_game(discord_watch_tx, discord_handle);
 
-    ui::storage::write_saves(device);
+    if !device.ui.video.graphics_failed {
+        ui::storage::write_saves(device);
+    }
 
     if let Some(netplay) = &mut device.netplay {
         netplay::close(netplay);
@@ -133,6 +151,10 @@ pub fn run_game(
     ui::input::close(&mut device.ui);
     ui::audio::close(&mut device.ui);
     ui::video::close(&device.ui);
+    if device.ui.video.graphics_failed {
+        return Err(ui::video::failure("present"));
+    }
+    Ok(())
 }
 
 fn set_rng() -> rand::rngs::Xoshiro256PlusPlus {
@@ -163,29 +185,51 @@ fn init_rng_rtc(device: &mut Device, fixed_rng_seed: Option<u64>) {
     }
 }
 
-fn swap_rom(contents: Vec<u8>) -> Option<Vec<u8>> {
-    let test = u32::from_be_bytes(contents[0..4].try_into().unwrap());
-    if test == 0x80371240 {
-        // z64
-        Some(contents)
-    } else if test == 0x37804012 {
-        // v64
-        let mut data: Vec<u8> = vec![0; contents.len()];
-        for i in (0..contents.len()).step_by(2) {
-            let temp = u16::from_ne_bytes(contents[i..i + 2].try_into().unwrap());
-            data[i..i + 2].copy_from_slice(&temp.to_be_bytes());
+fn swap_rom(mut contents: Vec<u8>) -> Option<Vec<u8>> {
+    // The boot ROM and cartridge setup read through offset 0xfff.
+    if contents.len() < 0x1000 {
+        return None;
+    }
+    match contents.first_chunk::<4>()? {
+        [0x80, 0x37, 0x12, 0x40] => (),
+        [0x37, 0x80, 0x40, 0x12] if contents.len().is_multiple_of(2) => {
+            for pair in contents.as_chunks_mut::<2>().0 {
+                pair.reverse();
+            }
         }
-        Some(data)
-    } else if test == 0x40123780 {
-        // n64
-        let mut data: Vec<u8> = vec![0; contents.len()];
-        for i in (0..contents.len()).step_by(4) {
-            let temp = u32::from_ne_bytes(contents[i..i + 4].try_into().unwrap());
-            data[i..i + 4].copy_from_slice(&temp.to_be_bytes());
+        [0x40, 0x12, 0x37, 0x80] if contents.len().is_multiple_of(4) => {
+            for word in contents.as_chunks_mut::<4>().0 {
+                word.reverse();
+            }
         }
-        Some(data)
-    } else {
-        None
+        _ => return None,
+    }
+    Some(contents)
+}
+
+#[cfg(test)]
+mod rom_tests {
+    use super::swap_rom;
+
+    #[test]
+    fn byte_orders_reuse_allocation_and_reject_truncation() {
+        let mut rom = (0..0x1000).map(|x| x as u8).collect::<Vec<_>>();
+        rom[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        for width in [1, 2, 4] {
+            let mut raw = rom.clone();
+            raw.chunks_exact_mut(width).for_each(<[u8]>::reverse);
+            let allocation = raw.as_ptr();
+            if width > 1 {
+                let mut broken = raw.clone();
+                broken.push(1);
+                assert!(swap_rom(broken).is_none());
+            }
+            let converted = swap_rom(raw).unwrap();
+            assert_eq!(converted.as_ptr(), allocation);
+            assert_eq!(converted, rom);
+        }
+        assert!(swap_rom(rom[..0xfff].to_vec()).is_none());
+        assert!(swap_rom(vec![0; 0x1000]).is_none());
     }
 }
 
@@ -197,17 +241,19 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
         .eq_ignore_ascii_case("zip")
     {
         #[cfg(target_os = "android")]
-        let zip_file = ui::android::get_file_from_uri(file_path).unwrap();
+        let zip_file = ui::android::get_file_from_uri(file_path)?;
         #[cfg(not(target_os = "android"))]
-        let zip_file = std::fs::File::open(file_path).unwrap();
-        let mut archive = zip::ZipArchive::new(zip_file).unwrap();
+        let zip_file = std::fs::File::open(file_path).ok()?;
+        let mut archive = zip::ZipArchive::new(zip_file).ok()?;
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i).unwrap();
-            if let Some(extension) = file.enclosed_name().unwrap().extension()
-                && N64_EXTENSIONS_UNCOMPRESSED.contains(&extension.to_str().unwrap())
+            let mut file = archive.by_index(i).ok()?;
+            if let Some(extension) = file
+                .enclosed_name()
+                .as_deref()
+                .and_then(std::path::Path::extension)
+                && N64_EXTENSIONS_UNCOMPRESSED.contains(&extension.to_str().unwrap_or_default())
             {
-                file.read_to_end(&mut contents)
-                    .expect("could not read zip file");
+                file.read_to_end(&mut contents).ok()?;
                 break;
             }
         }
@@ -217,11 +263,11 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
         .eq_ignore_ascii_case("7z")
     {
         #[cfg(target_os = "android")]
-        let sevenz_file = ui::android::get_file_from_uri(file_path).unwrap();
+        let sevenz_file = ui::android::get_file_from_uri(file_path)?;
         #[cfg(not(target_os = "android"))]
-        let sevenz_file = std::fs::File::open(file_path).unwrap();
+        let sevenz_file = std::fs::File::open(file_path).ok()?;
         let mut archive =
-            sevenz_rust2::ArchiveReader::new(sevenz_file, sevenz_rust2::Password::empty()).unwrap();
+            sevenz_rust2::ArchiveReader::new(sevenz_file, sevenz_rust2::Password::empty()).ok()?;
 
         let mut found = false;
         archive
@@ -229,11 +275,10 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
                 &mut |entry: &sevenz_rust2::ArchiveEntry, reader: &mut dyn std::io::Read| {
                     if !found
                         && let Some(extension) = std::path::PathBuf::from(entry.name()).extension()
-                        && N64_EXTENSIONS_UNCOMPRESSED.contains(&extension.to_str().unwrap())
+                        && N64_EXTENSIONS_UNCOMPRESSED
+                            .contains(&extension.to_str().unwrap_or_default())
                     {
-                        reader
-                            .read_to_end(&mut contents)
-                            .expect("could not read zip file");
+                        reader.read_to_end(&mut contents)?;
                         found = true;
                     } else {
                         //skip other files
@@ -242,20 +287,16 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
                     Ok(true)
                 },
             )
-            .expect("ok");
+            .ok()?;
     } else {
         #[cfg(target_os = "android")]
-        let mut file = ui::android::get_file_from_uri(file_path).unwrap();
+        let mut file = ui::android::get_file_from_uri(file_path)?;
         #[cfg(not(target_os = "android"))]
-        let mut file = std::fs::File::open(file_path).unwrap();
-        file.read_to_end(&mut contents).unwrap();
+        let mut file = std::fs::File::open(file_path).ok()?;
+        file.read_to_end(&mut contents).ok()?;
     }
 
-    if contents.is_empty() {
-        None
-    } else {
-        swap_rom(contents)
-    }
+    swap_rom(contents)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -458,7 +499,7 @@ impl Device {
                 }; 512],
             },
             rdram: rdram::Rdram {
-                mem: vec![],
+                mem: Default::default(),
                 size: 0x800000,
                 regs: [[0; rdram::RDRAM_REGS_COUNT]; 4],
             },
