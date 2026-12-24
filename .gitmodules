@@ -1,7 +1,3 @@
-[submodule "parallel-rdp/parallel-rdp-standalone"]
-	path = parallel-rdp/parallel-rdp-standalone
-	url = https://github.com/gopher64/parallel-rdp-standalone.git
-	branch = gopher64
 [submodule "src/compat/sse2neon"]
 	path = src/compat/sse2neon
 	url = https://github.com/DLTcollab/sse2neon.git
@@ -9,7 +5,3 @@
 [submodule "retroachievements/rcheevos"]
 	path = retroachievements/rcheevos
 	url = https://github.com/RetroAchievements/rcheevos.git
-[submodule "libadrenotools"]
-	path = android-project/libadrenotools
-	url = https://github.com/gopher64/libadrenotools.git
-	branch = gopher64
