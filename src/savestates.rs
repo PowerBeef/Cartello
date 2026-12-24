@@ -153,6 +153,20 @@ impl SavestateData {
 }
 
 pub fn process_savestates(device: &mut device::Device) {
+    // Disk states predate non-sequential delay slots. Leave a manual save
+    // pending until a field boundary where PC - 4 reconstructs any branch
+    // origin. In-memory rewind clones the complete pipeline directly.
+    if device.ui.savestate.save_state
+        && device::cpu::in_delay_slot(device)
+        && device
+            .cpu
+            .branch_state
+            .origin
+            .is_some_and(|pc| pc.wrapping_add(4) != device.cpu.pc)
+    {
+        return;
+    }
+
     let save_rewind = if !device.online()
         && device.ui.config.emulation.rewind
         && device.vi.elapsed_time - device.ui.savestate.last_rewind_saved > 1.0
@@ -372,7 +386,6 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
     device::cpu::map_instructions(device);
     device::cop0::map_instructions(device);
     device::cop1::map_instructions(device);
-    device::cop1::set_host_flush_mode(device);
     device::cop2::map_instructions(device);
     device::rsp_cpu::map_instructions(device);
 

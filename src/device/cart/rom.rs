@@ -39,9 +39,8 @@ pub fn read_mem(
     let cycles = device::pi::calculate_cycles(device, 1, 4);
     device::cop0::add_cycles(device, cycles);
 
-    // well known cart ROM oddity, if a read is performed while PI_STATUS_IO_BUSY is set, the latched value is returned rather than the data at the specified address
-    if device.pi.regs[device::pi::PI_STATUS_REG] & device::pi::PI_STATUS_IO_BUSY != 0 {
-        device.cart.latch
+    if let Some(value) = device::pi::consume_latch(device) {
+        value
     } else {
         let masked_address = address as usize & CART_MASK;
         read_cart_word(device, masked_address)
@@ -65,7 +64,12 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u3
         ui::storage::schedule_save(device, ui::storage::SaveTypes::Romsave);
     }
 
-    device.cart.latch = value & mask;
+    // A busy PI retains the first bus word, including the shifted upper
+    // lanes of an SB/SH. Later writes cannot extend the latch lifetime.
+    if device.pi.regs[device::pi::PI_STATUS_REG] & device::pi::PI_STATUS_IO_BUSY != 0 {
+        return;
+    }
+    device.cart.latch = value;
 
     device.pi.regs[device::pi::PI_STATUS_REG] |= device::pi::PI_STATUS_IO_BUSY;
 
@@ -100,12 +104,12 @@ pub fn dma_read(
 }
 
 // cart is big endian, rdram is native endian
-pub fn dma_write(
+pub fn copy_to_rdram(
     device: &mut device::Device,
     mut cart_addr: u32,
     mut dram_addr: u32,
     length: u32,
-) -> u64 {
+) {
     dram_addr &= device::rdram::RDRAM_MASK as u32;
     cart_addr &= CART_MASK as u32;
     let mut i = dram_addr;
@@ -123,8 +127,6 @@ pub fn dma_write(
         i += 1;
         j += 1;
     }
-
-    device::pi::calculate_cycles(device, 1, length)
 }
 
 pub fn init(device: &mut device::Device, rom_file: &[u8]) {

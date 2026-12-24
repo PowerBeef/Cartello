@@ -37,6 +37,7 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | SwiftUI library, settings, artwork and launch errors | [macOS/App](macOS/App) |
 | Controller mapping, settings encoding and renderer selection | [macOS/Shared](macOS/Shared) |
 | Player process and Swift-to-Rust interface | [macOS/Player](macOS/Player) and [src/ui/apple.rs](src/ui/apple.rs) |
+| Nintendo 64 hardware, SDK behavior and test sources | [Research guide](docs/n64/README.md) and [source catalog](docs/n64/sources.csv) |
 | Emulated hardware, input and persistence | [src/device](src/device), [src/ui](src/ui) and [src/savestates.rs](src/savestates.rs) |
 | Graphics initialization, memory use and shader preparation | [src/ui/video.rs](src/ui/video.rs), [parallel-rdp/interface.cpp](parallel-rdp/interface.cpp) and [build.rs](build.rs) |
 | Mac dependency preparation and bundle checks | [macOS/Dependencies](macOS/Dependencies) |

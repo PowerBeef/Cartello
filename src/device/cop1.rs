@@ -1,10 +1,16 @@
 use crate::{device, savestates};
 
-const FCR31_CAUSE_UNIMP_BIT: u32 = 1 << 17;
+pub const INEXACT: u32 = 1 << 12;
+pub const UNDERFLOW: u32 = 1 << 13;
+pub const OVERFLOW: u32 = 1 << 14;
+pub const DIVIDE_ZERO: u32 = 1 << 15;
+pub const INVALID: u32 = 1 << 16;
+pub const UNIMPLEMENTED: u32 = 1 << 17;
 pub const FCR31_CMP_BIT: u32 = 1 << 23;
-const FCR31_FS_BIT: u32 = 1 << 24;
+pub const FCR31_FS_BIT: u32 = 1 << 24;
 
-const FCR31_CAUSE_MASK: u32 = 0b00000000000000111111000000000000;
+const FCR31_CAUSE_MASK: u32 =
+    INEXACT | UNDERFLOW | OVERFLOW | DIVIDE_ZERO | INVALID | UNIMPLEMENTED;
 const FCR31_ENABLE_MASK: u32 = 0b00000000000000000000111110000000;
 const FCR31_WRITE_MASK: u32 = 0b00000001100000111111111111111111;
 
@@ -37,7 +43,7 @@ pub fn lwc1(device: &mut device::Device, opcode: u32) {
         return unusable(device, opcode);
     }
 
-    let (phys_address, cached, err) = device::memory::translate_address(
+    let (phys_address, cached, err) = device::memory::translate_aligned::<4>(
         device,
         device.cpu.gpr[device::cpu_instructions::rs(opcode) as usize].wrapping_add(
             device::cpu_instructions::se16(device::cpu_instructions::imm(opcode) as i16),
@@ -61,7 +67,7 @@ pub fn ldc1(device: &mut device::Device, opcode: u32) {
         return unusable(device, opcode);
     }
 
-    let (phys_address, cached, err) = device::memory::translate_address(
+    let (phys_address, cached, err) = device::memory::translate_aligned::<8>(
         device,
         device.cpu.gpr[device::cpu_instructions::rs(opcode) as usize].wrapping_add(
             device::cpu_instructions::se16(device::cpu_instructions::imm(opcode) as i16),
@@ -96,7 +102,7 @@ pub fn swc1(device: &mut device::Device, opcode: u32) {
         return unusable(device, opcode);
     }
 
-    let (phys_address, cached, err) = device::memory::translate_address(
+    let (phys_address, cached, err) = device::memory::translate_aligned::<4>(
         device,
         device.cpu.gpr[device::cpu_instructions::rs(opcode) as usize].wrapping_add(
             device::cpu_instructions::se16(device::cpu_instructions::imm(opcode) as i16),
@@ -115,7 +121,7 @@ pub fn sdc1(device: &mut device::Device, opcode: u32) {
         return unusable(device, opcode);
     }
 
-    let (phys_address, cached, err) = device::memory::translate_address(
+    let (phys_address, cached, err) = device::memory::translate_aligned::<8>(
         device,
         device.cpu.gpr[device::cpu_instructions::rs(opcode) as usize].wrapping_add(
             device::cpu_instructions::se16(device::cpu_instructions::imm(opcode) as i16),
@@ -127,14 +133,7 @@ pub fn sdc1(device: &mut device::Device, opcode: u32) {
     }
 
     let value = get_fpr_dword(device, device::fpu_instructions::ft(opcode));
-    device::memory::data_write(
-        device,
-        phys_address,
-        (value >> 32) as u32,
-        0xFFFFFFFF,
-        cached,
-    );
-    device::memory::data_write(device, phys_address + 4, value as u32, 0xFFFFFFFF, cached)
+    device::memory::write_doubleword(device, phys_address, value, cached)
 }
 
 fn mfc1(device: &mut device::Device, opcode: u32) {
@@ -246,9 +245,29 @@ pub fn unimplemented(device: &mut device::Device, opcode: u32) {
         return unusable(device, opcode);
     }
 
-    device.cpu.cop1.fcr31 &= !FCR31_CAUSE_MASK;
-    device.cpu.cop1.fcr31 |= FCR31_CAUSE_UNIMP_BIT;
-    device::exceptions::floating_point_exception(device)
+    // An integer format with a recognized arithmetic or integer
+    // conversion operation reaches the format check one clock later.
+    if matches!(opcode >> 21 & 31, 20 | 21) && matches!(opcode & 63, 0..=15 | 36 | 37) {
+        device::cop0::add_cycles(device, 1);
+    }
+    let _ = signal(device, UNIMPLEMENTED);
+}
+
+// Every computational operation replaces Cause. Only a non-trapping
+// instruction accrues flags and can commit its destination (or condition).
+#[must_use]
+pub fn signal(device: &mut device::Device, causes: u32) -> bool {
+    let fcsr = &mut device.cpu.cop1.fcr31;
+    *fcsr = (*fcsr & !FCR31_CAUSE_MASK) | causes;
+    if causes == 0 {
+        return false;
+    }
+    if causes & UNIMPLEMENTED != 0 || (causes >> 5) & *fcsr & FCR31_ENABLE_MASK != 0 {
+        device::exceptions::floating_point_exception(device);
+        return true;
+    }
+    *fcsr |= causes >> 10;
+    false
 }
 
 fn get_control_registers_fpu(device: &device::Device, index: u32) -> u32 {
@@ -261,51 +280,47 @@ fn get_control_registers_fpu(device: &device::Device, index: u32) -> u32 {
     }
 }
 
+#[test]
+fn ctc1_trap_reads_next_cached_opcode_without_fetch_side_effects() {
+    use device::cop0::*;
+    let mut d = device::Device::new(false);
+    d.cpu.pc = 0xffff_ffff_8000_0000;
+    d.memory.icache[0].valid = true;
+    d.memory.icache[0].words[1] = 18 << 26; // MFC2
+    let start = d.cpu.cop0.regs[COP0_COUNT_REG];
+    set_control_registers_fpu(&mut d, 31, UNIMPLEMENTED);
+    assert_eq!(
+        d.cpu.cop0.regs[COP0_CAUSE_REG],
+        COP0_CAUSE_EXCCODE_FPE | COP0_CAUSE_CE2
+    );
+    assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], start + 4);
+}
+
 fn set_control_registers_fpu(device: &mut device::Device, index: u32, data: u32) {
     match index {
         0 => { // read only
         }
 
         31 => {
-            let old_fcr31 = device.cpu.cop1.fcr31;
             device.cpu.cop1.fcr31 = data & FCR31_WRITE_MASK;
             // the Cause bits are ANDed with the Enable bits to check for exceptions
             // "Unimplemented Operation" has no Enable bit and always causes an exception
             if ((device.cpu.cop1.fcr31 & FCR31_CAUSE_MASK) >> 5)
                 & (device.cpu.cop1.fcr31 & FCR31_ENABLE_MASK)
                 != 0
-                || device.cpu.cop1.fcr31 & FCR31_CAUSE_UNIMP_BIT != 0
+                || device.cpu.cop1.fcr31 & UNIMPLEMENTED != 0
             {
-                device::exceptions::floating_point_exception(device)
-            }
-            // only the RM bit 1 and FS bit affect the host flush mode
-            const FLUSH_MODE_MASK: u32 = 2 | FCR31_FS_BIT;
-            if (old_fcr31 ^ device.cpu.cop1.fcr31) & FLUSH_MODE_MASK != 0 {
-                set_host_flush_mode(device);
+                // CTC1 raises the exception while the next opcode is at
+                // decode. Cause.CE reflects that coprocessor selector.
+                let op = device::cache::next_opcode(device).unwrap_or_default() >> 26;
+                device::exceptions::floating_point_exception(device);
+                if (16..=19).contains(&op) {
+                    device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] |= u64::from(op & 3) << 28;
+                }
             }
         }
         _ => {
             panic!("unknown FCR register")
-        }
-    }
-}
-
-pub fn set_host_flush_mode(device: &device::Device) {
-    let fcr31 = device.cpu.cop1.fcr31;
-    let flush = !((fcr31 & 2) != 0 && (fcr31 & FCR31_FS_BIT) != 0);
-
-    unsafe {
-        // FPCR.FZ (bit 24) flushes both denormal inputs and results
-        const FPCR_FZ: u64 = 1 << 24;
-        let fpcr: u64;
-        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags));
-        let new = if flush {
-            fpcr | FPCR_FZ
-        } else {
-            fpcr & !FPCR_FZ
-        };
-        if new != fpcr {
-            std::arch::asm!("msr fpcr, {}", in(reg) new, options(nomem, nostack, preserves_flags));
         }
     }
 }
@@ -698,5 +713,4 @@ pub fn init(device: &mut device::Device) {
     device.cpu.cop1.fcr0 = 0b101000000000;
 
     map_instructions(device);
-    set_host_flush_mode(device);
 }

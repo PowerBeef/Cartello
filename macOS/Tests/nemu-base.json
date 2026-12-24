@@ -5,6 +5,6 @@
   "sha256": "c64cde9db7897d10777e35c116b887bd8df2ae99a4cb8a10201ac4d51ae822d4",
   "names_digest": "ea84a1251b75090ab46029ecb815b05d830e6392715b452d9aae8ed20e545f31",
   "total": 4689,
-  "failed": 1887,
-  "failure_digest": "cb263e020673b853a2a99ef5ec3f611cafc08b55f91ca5bdb98775186231e2b0"
+  "failed": 0,
+  "failure_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 }

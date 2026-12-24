@@ -389,7 +389,11 @@ impl Device {
             // Apple silicon stores the emulated big-endian words little-endian.
             byte_swap: 3,
             cpu: cpu::Cpu {
+                interlock: cpu::Interlock::None,
+                fetch: cache::Fetch::default(),
                 cop0: cop0::Cop0 {
+                    wired_delay: 0,
+                    count_forward: None,
                     regs: [0; cop0::COP0_REGS_COUNT],
                     reg_write_masks: [0; cop0::COP0_REGS_COUNT],
                     reg_latch: 0,
@@ -438,12 +442,13 @@ impl Device {
                     reg_latch: 0,
                 },
                 branch_state: cpu::BranchState {
+                    origin: None,
                     state: cpu::State::Step,
                     pc: 0,
                 },
                 gpr: [0; 32],
                 clock_rate: 0,
-                pc: 0xBFC00000,
+                pc: 0xffff_ffff_bfc0_0000,
                 pc_phys: 0,
                 llbit: false,
                 overclock: false,
@@ -497,6 +502,7 @@ impl Device {
                 },
             },
             memory: memory::Memory {
+                writes: memory::WriteBuffer::default(),
                 fast_read: [unmapped::read_mem_fast; 0x2000],
                 memory_map_read: [unmapped::read_mem; 0x2000],
                 memory_map_write: [unmapped::write_mem; 0x2000],

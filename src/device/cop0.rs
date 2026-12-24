@@ -50,7 +50,7 @@ pub const COP0_CAUSE_EXCCODE_MOD: u64 = 1 << 2;
 pub const COP0_CAUSE_EXCCODE_TLBL: u64 = 2 << 2;
 pub const COP0_CAUSE_EXCCODE_TLBS: u64 = 3 << 2;
 pub const COP0_CAUSE_EXCCODE_ADEL: u64 = 4 << 2;
-//const COP0_CAUSE_EXCCODE_ADES: u64 = 5 << 2;
+pub const COP0_CAUSE_EXCCODE_ADES: u64 = 5 << 2;
 pub const COP0_CAUSE_EXCCODE_SYS: u64 = 8 << 2;
 pub const COP0_CAUSE_EXCCODE_BP: u64 = 9 << 2;
 pub const COP0_CAUSE_EXCCODE_RI: u64 = 10 << 2;
@@ -95,6 +95,10 @@ const COP0_TAGLO_REG_MASK: u64 = 0xFFFFFFFF;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Cop0 {
+    #[serde(skip)]
+    pub wired_delay: u8,
+    #[serde(skip)]
+    pub count_forward: Option<u64>,
     pub reg_latch: u64,
     pub regs: [u64; COP0_REGS_COUNT],
     pub reg_write_masks: [u64; COP0_REGS_COUNT],
@@ -114,6 +118,116 @@ pub struct Cop0 {
     pub is_event: bool,
 }
 
+// Cached instructions outlive privilege changes (especially ERET). Check
+// access at execution, before a transfer or privileged operation takes effect.
+pub fn execute(device: &mut device::Device, opcode: u32) {
+    const KSU: u64 = 3 << 3;
+    const CU0: u64 = 1 << 28;
+    let status = device.cpu.cop0.regs[COP0_STATUS_REG];
+    if status & (COP0_STATUS_ERL | COP0_STATUS_EXL | CU0) == 0 && status & KSU != 0 {
+        return device::exceptions::cop_unusable_exception(device, 0);
+    }
+    device.cpu.cop0.instrs[((opcode >> 21) & 0x1f) as usize](device, opcode)
+}
+
+#[test]
+fn count_forwards_then_wraps_without_clearing_timer_pending() {
+    let mut d = device::Device::new(false);
+    init(&mut d);
+    set_control_registers(&mut d, COP0_COMPARE_REG as u32, 0);
+    set_control_registers(&mut d, COP0_COUNT_REG as u32, u32::MAX as u64);
+    for expected in [u32::MAX, u32::MAX, u32::MAX, 0] {
+        add_cycles(&mut d, 1);
+        assert_eq!(
+            get_control_registers(&d, COP0_COUNT_REG as u32),
+            u64::from(expected)
+        );
+    }
+    assert_eq!(d.cpu.next_event, device::events::EVENT_TYPE_COMPARE);
+    assert_eq!(d.cpu.next_event_count, d.cpu.cop0.regs[COP0_COUNT_REG]);
+    add_cycles(&mut d, 1);
+    device::events::trigger_event(&mut d);
+    set_control_registers(&mut d, COP0_COUNT_REG as u32, 10);
+    assert_ne!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+    set_control_registers(&mut d, COP0_COMPARE_REG as u32, 0);
+    assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+}
+
+#[test]
+fn wired_resets_random_after_one_more_instruction() {
+    let mut d = device::Device::new(false);
+    init(&mut d);
+    for bound in 0..64 {
+        d.cpu.cop0.regs[COP0_WIRED_REG] = 0;
+        d.cpu.cop0.regs[COP0_RANDOM_REG] = 8;
+        set_control_registers(&mut d, COP0_WIRED_REG as u32, bound);
+        retire(&mut d.cpu.cop0);
+        add_cycles(&mut d, 58);
+        assert_eq!(d.cpu.cop0.regs[COP0_RANDOM_REG], 7);
+        retire(&mut d.cpu.cop0);
+        assert_eq!(d.cpu.cop0.regs[COP0_RANDOM_REG], 31);
+        for _ in 0..((31u64.wrapping_sub(bound)) & 63) {
+            retire(&mut d.cpu.cop0);
+        }
+        assert_eq!(d.cpu.cop0.regs[COP0_RANDOM_REG], bound);
+        retire(&mut d.cpu.cop0);
+        assert_eq!(d.cpu.cop0.regs[COP0_RANDOM_REG], 31);
+    }
+}
+
+#[test]
+fn software_irq_rechecks_mask_and_preserves_pending_timer() {
+    for cancel in [false, true] {
+        let mut d = device::Device::new(false);
+        init(&mut d);
+        d.cpu.cop0.regs[COP0_STATUS_REG] = COP0_STATUS_IE | 0x100;
+        d.cpu.cop0.regs[COP0_CAUSE_REG] = COP0_CAUSE_IP7;
+        set_control_registers(&mut d, COP0_CAUSE_REG as u32, 0x100);
+        assert_eq!(d.cpu.next_event, device::events::EVENT_TYPE_INT);
+        assert_eq!(d.cpu.next_event_count, d.cpu.cop0.regs[COP0_COUNT_REG] + 1);
+        if cancel {
+            set_control_registers(&mut d, COP0_STATUS_REG as u32, COP0_STATUS_IE);
+        }
+        add_cycles(&mut d, 2);
+        d.cpu.pc = 0x1008;
+        device::events::trigger_event(&mut d);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], COP0_CAUSE_IP7 | 0x100);
+        assert_eq!(
+            d.cpu.cop0.regs[COP0_STATUS_REG] & COP0_STATUS_EXL != 0,
+            !cancel
+        );
+        if !cancel {
+            assert_eq!(d.cpu.cop0.regs[COP0_EPC_REG], 0x1008);
+        }
+    }
+}
+
+#[test]
+fn cached_mfc0_checks_execution_mode() {
+    let mut d = device::Device::new(false);
+    map_instructions(&mut d);
+    let opcode = (16 << 26) | (2 << 16) | (12 << 11);
+    let instruction = device::cpu::decode_opcode(&d, opcode);
+    for status in [
+        0,
+        8,
+        16,
+        16 | (1 << 28),
+        8 | COP0_STATUS_EXL,
+        16 | COP0_STATUS_ERL,
+    ] {
+        d.cpu.cop0.regs[COP0_STATUS_REG] = status;
+        d.cpu.gpr[2] = 0x1234;
+        instruction(&mut d, opcode);
+        if matches!(status, 8 | 16) {
+            assert_eq!(d.cpu.gpr[2], 0x1234);
+            assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], COP0_CAUSE_EXCCODE_CPU);
+        } else {
+            assert_eq!(d.cpu.gpr[2], status);
+        }
+    }
+}
+
 fn mfc0(device: &mut device::Device, opcode: u32) {
     device.cpu.gpr[device::cpu_instructions::rt(opcode) as usize] = device::cpu_instructions::se32(
         (get_control_registers(device, device::cpu_instructions::rd(opcode))) as u32 as i32,
@@ -126,18 +240,13 @@ fn dmfc0(device: &mut device::Device, opcode: u32) {
 }
 
 fn mtc0(device: &mut device::Device, opcode: u32) {
+    // Both transfer widths take two clocks. COUNT writes recalibrate
+    // the counter at the end of the transfer.
+    add_cycles(device, 1);
     device::cop0::set_control_registers(
         device,
         device::cpu_instructions::rd(opcode),
         // MTC0 transfers the full 64-bit GPR, same as DMTC0
-        device.cpu.gpr[device::cpu_instructions::rt(opcode) as usize],
-    )
-}
-
-fn dmtc0(device: &mut device::Device, opcode: u32) {
-    device::cop0::set_control_registers(
-        device,
-        device::cpu_instructions::rd(opcode),
         device.cpu.gpr[device::cpu_instructions::rt(opcode) as usize],
     )
 }
@@ -151,7 +260,7 @@ fn tlbwi(device: &mut device::Device, _opcode: u32) {
 }
 
 fn tlbwr(device: &mut device::Device, _opcode: u32) {
-    let random = set_random_register(device);
+    let random = device.cpu.cop0.regs[COP0_RANDOM_REG] & 31;
     device::tlb::write(device, random)
 }
 
@@ -160,6 +269,7 @@ fn tlbp(device: &mut device::Device, _opcode: u32) {
 }
 
 fn eret(device: &mut device::Device, _opcode: u32) {
+    add_cycles(device, 1);
     if device.cpu.cop0.regs[COP0_STATUS_REG] & COP0_STATUS_ERL != 0 {
         device.cpu.pc = device.cpu.cop0.regs[COP0_ERROREPC_REG];
         device.cpu.cop0.regs[COP0_STATUS_REG] &= !COP0_STATUS_ERL
@@ -197,8 +307,11 @@ fn noop(_device: &mut device::Device, _opcode: u32) {}
 
 fn get_control_registers(device: &device::Device, index: u32) -> u64 {
     match index as usize {
-        COP0_COUNT_REG => (device.cpu.cop0.regs[index as usize] >> 1) & 0xFFFFFFFF,
-        COP0_RANDOM_REG => set_random_register(device),
+        COP0_COUNT_REG => {
+            let count = device.cpu.cop0.regs[COP0_COUNT_REG];
+            let forward = device.cpu.cop0.count_forward == Some(count);
+            ((count >> 1) + u64::from(forward)) & 0xffff_ffff
+        }
         7 | 21 | 22 | 23 | 24 | 25 | 31 => device.cpu.cop0.reg_latch,
         _ => device.cpu.cop0.regs[index as usize],
     }
@@ -208,19 +321,34 @@ fn set_control_registers(device: &mut device::Device, index: u32, mut data: u64)
     device.cpu.cop0.reg_latch = data;
     match index as usize {
         COP0_COUNT_REG => {
-            data &= 0xFFFFFFFF;
-            data <<= 1;
-            device::events::translate_events(device, device.cpu.cop0.regs[COP0_COUNT_REG], data);
+            // COUNT starts advancing one tick after the transfer. The
+            // immediately following MFC0 sees the forwarded write value.
+            let written = data as u32;
+            data = u64::from(written.wrapping_sub(1)) << 1;
+            device.cpu.cop0.count_forward = Some(data + 1);
+            let old_count = device.cpu.cop0.regs[COP0_COUNT_REG];
+            device.memory.writes.rebase(old_count, data);
+            device::events::translate_events(device, old_count, data);
+            device::rdp::rebase_clock(device, data);
             device::rdp::translate_busy_until(device.cpu.cop0.regs[COP0_COUNT_REG], data);
             device.cpu.cop0.regs[COP0_COUNT_REG] = data;
+            // Schedule the next match from the written Count, including
+            // wrap through zero. Rewriting Count never acknowledges IP7.
             let compare = device.cpu.cop0.regs[COP0_COMPARE_REG];
-            schedule_compare_event(device, compare);
+            schedule_compare_event(device, compare, (data >> 1) + 1);
             return;
         }
-        COP0_WIRED_REG => device.cpu.cop0.regs[COP0_RANDOM_REG] = 31,
+        COP0_WIRED_REG => {
+            // The next instruction can still sample the counter advancing
+            // against the previous Wired bound. Reset after it retires.
+            let cp0 = &mut device.cpu.cop0;
+            cp0.regs[COP0_RANDOM_REG] = next_random(cp0);
+            cp0.wired_delay = 2;
+        }
         COP0_COMPARE_REG => {
             data &= 0xFFFFFFFF;
-            schedule_compare_event(device, data);
+            let current_count = device.cpu.cop0.regs[COP0_COUNT_REG] >> 1;
+            schedule_compare_event(device, data, current_count);
             device.cpu.cop0.regs[COP0_CAUSE_REG] &= !COP0_CAUSE_IP7;
         }
         _ => {}
@@ -230,11 +358,10 @@ fn set_control_registers(device: &mut device::Device, index: u32, mut data: u64)
         data,
         device.cpu.cop0.reg_write_masks[index as usize],
     );
-    device::exceptions::check_pending_interrupts(device);
+    device::exceptions::check_after_transfer(device);
 }
 
-fn schedule_compare_event(device: &mut device::Device, compare: u64) {
-    let current_count = device.cpu.cop0.regs[COP0_COUNT_REG] >> 1;
+fn schedule_compare_event(device: &mut device::Device, compare: u64, current_count: u64) {
     let mut diff = (compare as u32).wrapping_sub(current_count as u32) as u64;
     if diff == 0 {
         diff = COMPARE_WRAP_PERIOD;
@@ -257,13 +384,28 @@ pub fn compare_event(device: &mut device::Device) {
     device::exceptions::check_pending_interrupts(device);
 }
 
-fn set_random_register(device: &device::Device) -> u64 {
-    if device.cpu.cop0.regs[COP0_WIRED_REG] > 31 {
-        (u64::MAX - device.cpu.cop0.regs[COP0_COUNT_REG]) & 0x3F
+// Random advances per instruction, independently of COUNT writes,
+// memory wait states and multi-cycle arithmetic. Wired can exceed 31.
+// In that case the six-bit decrement wraps through 63 before matching.
+#[inline]
+fn next_random(cop0: &Cop0) -> u64 {
+    let random = cop0.regs[COP0_RANDOM_REG];
+    if random == cop0.regs[COP0_WIRED_REG] {
+        31
     } else {
-        (u64::MAX - device.cpu.cop0.regs[COP0_COUNT_REG])
-            % (32 - device.cpu.cop0.regs[COP0_WIRED_REG])
-            + device.cpu.cop0.regs[COP0_WIRED_REG]
+        random.wrapping_sub(1) & 63
+    }
+}
+
+#[inline]
+pub fn retire(cop0: &mut Cop0) {
+    if cop0.wired_delay == 0 {
+        cop0.regs[COP0_RANDOM_REG] = next_random(cop0);
+    } else {
+        cop0.wired_delay -= 1;
+        if cop0.wired_delay == 0 {
+            cop0.regs[COP0_RANDOM_REG] = 31;
+        }
     }
 }
 
@@ -278,7 +420,7 @@ pub fn map_instructions(device: &mut device::Device) {
         device::cop0::noop,        // 2
         device::cop0::reserved,    // 3
         device::cop0::mtc0,        // 4
-        device::cop0::dmtc0,       // 5
+        device::cop0::mtc0,        // 5 DMTC0
         device::cop0::noop,        // 6
         device::cop0::reserved,    // 7
         device::cop0::noop,        // 8

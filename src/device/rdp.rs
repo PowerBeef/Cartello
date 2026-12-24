@@ -48,6 +48,40 @@ pub struct Rdp {
     pub last_status_value: u32,
 }
 
+// DPC_CLOCK runs continuously, even when idle or frozen. Keep an offset
+// in the existing register slot so COUNT writes cannot reset the clock.
+// Units are thirds of an RCP tick (halves with the CPU overclocked).
+// Three CPU cycles are two RCP ticks at the standard clock rate.
+const CLOCK_PERIOD: u64 = 1 << 24;
+
+fn clock_phase(device: &device::Device, count: u64) -> u64 {
+    let (rcp, cpu) = device::rsp_cpu::clock_ratio(device);
+    let burst = if device.rsp.cpu.running {
+        device.rsp.cpu.cycle_counter
+    } else {
+        0
+    };
+    let offset = device.rdp.regs_dpc[DPC_CLOCK_REG] as u64;
+    (count * rcp + burst * cpu + offset) % (CLOCK_PERIOD * cpu)
+}
+
+fn clock(device: &device::Device) -> u32 {
+    let count = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+    (clock_phase(device, count) / device::rsp_cpu::clock_ratio(device).1) as u32
+}
+
+fn set_clock_phase(device: &mut device::Device, count: u64, phase: u64) {
+    let period = CLOCK_PERIOD * device::rsp_cpu::clock_ratio(device).1;
+    device.rdp.regs_dpc[DPC_CLOCK_REG] = 0;
+    let base = clock_phase(device, count);
+    device.rdp.regs_dpc[DPC_CLOCK_REG] = ((phase + period - base) % period) as u32;
+}
+
+pub fn rebase_clock(device: &mut device::Device, new_count: u64) {
+    let phase = clock_phase(device, device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
+    set_clock_phase(device, new_count, phase);
+}
+
 pub fn read_regs_dpc(
     device: &mut device::Device,
     address: u64,
@@ -67,7 +101,7 @@ pub fn read_regs_dpc(
             device.rdp.last_status_value = value;
             device.rdp.regs_dpc[reg as usize]
         }
-        DPC_CLOCK_REG => 0xFFFFFF, // needed for JFG
+        DPC_CLOCK_REG => clock(device),
         DPC_CURRENT_REG => {
             if device.rdp.wait_frozen {
                 device.rsp.cpu.sync_point = true;
@@ -198,7 +232,11 @@ fn update_dpc_status(device: &mut device::Device, w: u32) {
 
     /* clear clock counter */
     if w & DPC_CLR_CLOCK_CTR != 0 {
-        device.rdp.regs_dpc[DPC_CLOCK_REG] = 0
+        set_clock_phase(
+            device,
+            device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG],
+            0,
+        );
     }
 }
 
@@ -213,4 +251,52 @@ pub fn rdp_interrupt_event(device: &mut device::Device) {
         !(DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY | DPC_STATUS_CMD_BUSY);
 
     device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_DP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use device::cop0::COP0_COUNT_REG;
+
+    #[test]
+    fn dpc_clock_freeze_wrap_clear_and_count_rewrite() {
+        let mut d = device::Device::new(false);
+        write_regs_dpc(&mut d, 12, DPC_SET_FREEZE, u32::MAX);
+        d.cpu.cop0.regs[COP0_COUNT_REG] = 3 * CLOCK_PERIOD / 2 - 1;
+        assert_eq!(clock(&d), 0xff_ffff);
+        write_regs_dpc(&mut d, 16, 0, u32::MAX);
+        assert_eq!(clock(&d), 0xff_ffff);
+        device::cop0::add_cycles(&mut d, 1);
+        assert_eq!(clock(&d), 0);
+        device::cop0::add_cycles(&mut d, 1);
+        rebase_clock(&mut d, 200);
+        d.cpu.cop0.regs[COP0_COUNT_REG] = 200;
+        assert_eq!(clock(&d), 0);
+        device::cop0::add_cycles(&mut d, 1);
+        assert_eq!(clock(&d), 1);
+        write_regs_dpc(&mut d, 12, DPC_CLR_CLOCK_CTR, u32::MAX);
+        assert_eq!(clock(&d), 0);
+        device::cop0::add_cycles(&mut d, 3);
+        assert_eq!(clock(&d), 2);
+    }
+
+    #[test]
+    fn dpc_clock_tracks_rsp_burst_and_overclock() {
+        let mut d = device::Device::new(false);
+        d.cpu.overclock = true;
+        d.cpu.cop0.regs[COP0_COUNT_REG] = 100;
+        d.rsp.cpu.running = true;
+        d.rsp.cpu.cycle_counter = 11;
+        assert_eq!(clock(&d), 61);
+        write_regs_dpc(&mut d, 12, DPC_CLR_CLOCK_CTR, u32::MAX);
+        d.rsp.cpu.cycle_counter += 7;
+        assert_eq!(
+            read_regs_dpc(&mut d, 16, device::memory::AccessSize::Word),
+            7
+        );
+        let elapsed = device::rsp_cpu::elapsed_cpu_cycles(&d);
+        d.rsp.cpu.running = false;
+        device::cop0::add_cycles(&mut d, elapsed);
+        assert_eq!(clock(&d), 7);
+    }
 }

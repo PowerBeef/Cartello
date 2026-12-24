@@ -121,9 +121,64 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
     device.rsp.cpu.branch_state.state == device::cpu::State::DelaySlotTaken
 }
 
+// MFC0 issues in one cycle. Only a consumer of its GPR result needs
+// the remaining two cycles. Track at most two outstanding reads within
+// this execution burst, without adding fields to serialized RSP state.
+#[derive(Default)]
+struct Mfc0Latency {
+    newest: u32,
+    previous: u32,
+    ready: u64,
+    previous_ready: u64,
+}
+
+impl Mfc0Latency {
+    fn issue(&mut self, opcode: u32, cycle: &mut u64) {
+        let rt = 1u32 << ((opcode >> 16) & 31);
+        if *cycle < self.ready {
+            let rs = 1u32 << ((opcode >> 21) & 31);
+            let rd = 1u32 << ((opcode >> 11) & 31);
+            // Scalar inputs and destinations. Vector fields are not GPRs.
+            let (reads, writes) = match opcode >> 26 {
+                0 => match opcode & 63 {
+                    0 | 2 | 3 => (rt, rd),
+                    8 | 9 => (rs, rd),
+                    13 => (0, 0),
+                    _ => (rs | rt, rd),
+                },
+                1 | 6 | 7 | 50 | 58 => (rs, 0),
+                2 => (0, 0),
+                3 => (0, 1 << 31),
+                4 | 5 | 40 | 41 | 43 => (rs | rt, 0),
+                15 => (0, rt),
+                16 | 18 => match (opcode >> 21) & 31 {
+                    0 | 2 => (0, rt),
+                    4 | 6 => (rt, 0),
+                    _ => (0, 0),
+                },
+                _ => (rs, rt),
+            };
+            if self.newest & reads != 0 {
+                *cycle = self.ready;
+            } else if self.previous & reads != 0 {
+                *cycle = (*cycle).max(self.previous_ready);
+            }
+            self.newest &= !writes;
+            self.previous &= !writes;
+        }
+        if opcode >> 21 == 16 << 5 && rt != 1 {
+            self.previous = self.newest;
+            self.previous_ready = self.ready;
+            self.newest = rt;
+            self.ready = *cycle + 3;
+        }
+    }
+}
+
 pub fn run(device: &mut device::Device) -> u64 {
     device.rsp.cpu.broken = false;
     device.rsp.cpu.cycle_counter = 0;
+    let mut latency = Mfc0Latency::default();
     device.rsp.cpu.running = true;
     loop {
         device.rsp.cpu.gpr[0] = 0; // gpr 0 is read only
@@ -131,6 +186,9 @@ pub fn run(device: &mut device::Device) -> u64 {
         let instruction = device.rsp.cpu.instructions
             [(device.rsp.regs2[device::rsp_interface::SP_PC_REG] / 4) as usize];
         device.rsp.cpu.instruction_type = instruction.instruction_type;
+        if instruction.opcode >> 21 == 16 << 5 || device.rsp.cpu.cycle_counter < latency.ready {
+            latency.issue(instruction.opcode, &mut device.rsp.cpu.cycle_counter);
+        }
         (instruction.func)(device, instruction.opcode);
 
         match device.rsp.cpu.branch_state.state {
@@ -191,9 +249,15 @@ pub fn run(device: &mut device::Device) -> u64 {
     elapsed_cpu_cycles(device)
 }
 
+// (RCP ticks, CPU cycles) for the same interval at 93.75 or 125 MHz.
+pub(super) fn clock_ratio(device: &device::Device) -> (u64, u64) {
+    if device.cpu.overclock { (1, 2) } else { (2, 3) }
+}
+
 // RSP cycles elapsed in the current burst, converted from RCP clock to CPU clock
 pub fn elapsed_cpu_cycles(device: &device::Device) -> u64 {
-    device.rsp.cpu.cycle_counter * 3 / 2
+    let (rcp, cpu) = clock_ratio(device);
+    device.rsp.cpu.cycle_counter * cpu / rcp
 }
 
 pub fn decode_opcode(device: &device::Device, opcode: u32) -> Instructions {
@@ -660,4 +724,39 @@ pub fn init(device: &mut device::Device) {
     };
 
     map_instructions(device);
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    const CLOCK_TO_R1: u32 = (16 << 26) | (1 << 16) | (12 << 11);
+    const CLOCK_TO_R2: u32 = (16 << 26) | (2 << 16) | (12 << 11);
+    const READ_R1: u32 = (1 << 16) | (3 << 11) | (1 << 6); // sll r3,r1,1
+
+    #[test]
+    fn clock_reads_charge_only_dependent_instructions() {
+        let mut d = device::Device::new(false);
+        map_instructions(&mut d);
+        for (middle, ticks) in [
+            (&[0u32][..], 2),
+            (&[READ_R1][..], 4),
+            (&[0, READ_R1][..], 4),
+            (&[0, 0, READ_R1][..], 4),
+            (&[CLOCK_TO_R2, READ_R1][..], 4),
+            (&[1 << 11, READ_R1][..], 3), // overwrite r1 before consuming
+        ] {
+            d.rsp.regs2[device::rsp_interface::SP_PC_REG] = 0;
+            for (i, opcode) in [CLOCK_TO_R1]
+                .into_iter()
+                .chain(middle.iter().copied())
+                .chain([CLOCK_TO_R2, 13])
+                .enumerate()
+            {
+                d.rsp.cpu.instructions[i] = decode_opcode(&d, opcode);
+            }
+            run(&mut d);
+            assert_eq!(d.rsp.cpu.gpr[2] - d.rsp.cpu.gpr[1], ticks);
+        }
+    }
 }

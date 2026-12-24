@@ -1,16 +1,9 @@
 use crate::{device, ui};
 use std::ops::{Deref, DerefMut};
 
-//const RDRAM_CONFIG_REG: usize = 0;
-//const RDRAM_DEVICE_ID_REG: usize = 1;
-//const RDRAM_DELAY_REG: usize = 2;
-const RDRAM_MODE_REG: usize = 3;
-//const RDRAM_REF_INTERVAL_REG: usize = 4;
-//const RDRAM_REF_ROW_REG: usize = 5;
-//const RDRAM_RAS_INTERVAL_REG: usize = 6;
-//const RDRAM_MIN_INTERVAL_REG: usize = 7;
-//const RDRAM_ADDR_SELECT_REG: usize = 8;
-//const RDRAM_DEVICE_MANUF_REG: usize = 9;
+const RDRAM_CONFIG_REG: usize = 0;
+const RDRAM_DELAY_REG: usize = 2;
+const RDRAM_RAS_INTERVAL_REG: usize = 6;
 pub const RDRAM_REGS_COUNT: usize = 10;
 
 pub const RDRAM_MASK: usize = 0xFFFFFF;
@@ -132,18 +125,31 @@ pub fn read_mem(
     address: u64,
     access_size: device::memory::AccessSize,
 ) -> u32 {
-    device::cop0::add_cycles(
-        device,
-        match access_size {
-            device::memory::AccessSize::Word => const { rdram_cycles_per_word(4) },
-            device::memory::AccessSize::Dword => const { rdram_cycles_per_word(8) },
-            device::memory::AccessSize::Dcache => const { rdram_cycles_per_word(16) },
-            device::memory::AccessSize::Icache => const { rdram_cycles_per_word(32) },
-            device::memory::AccessSize::None => unreachable!(),
-        },
-    );
+    // The pinned load-miss sweep measures entire 16-byte refills.
+    // Charge turnaround once on the first beat. These are representative
+    // latencies, without random jitter or per-row refresh simulation.
+    let cycles = match access_size {
+        device::memory::AccessSize::Word => {
+            let same_bank = device.vi.scanout_bank() == Some(address >> 20);
+            rdram_cycles_per_word(4) + if same_bank { 3 } else { 0 }
+        }
+        device::memory::AccessSize::Dword => rdram_cycles_per_word(8),
+        device::memory::AccessSize::Dcache => {
+            let turnaround = if address & 15 == 0 {
+                5 + u64::from(device.vi.scanout_bank().is_some())
+            } else {
+                0
+            };
+            rdram_cycles_per_word(16) + turnaround
+        }
+        device::memory::AccessSize::Icache => rdram_cycles_per_word(32),
+        device::memory::AccessSize::None => unreachable!(),
+    };
+    device::cop0::add_cycles(device, cycles);
     let masked_address = address as usize & RDRAM_MASK;
 
+    // Headless unit tests have no RDP timeline to synchronize.
+    #[cfg(not(test))]
     ui::video::check_rdram_read(masked_address as u32, 4);
 
     u32::from_ne_bytes(
@@ -160,6 +166,8 @@ pub fn read_mem(
 pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u32) {
     let masked_address = address as usize & RDRAM_MASK;
 
+    // Headless unit tests have no RDP timeline to synchronize.
+    #[cfg(not(test))]
     ui::video::check_rdram_write(masked_address as u32, 4);
 
     let mut data = u32::from_ne_bytes(
@@ -235,23 +243,21 @@ pub fn read_regs(
             _ => const { rdram_cycles_per_word(4) },
         },
     );
-    let chip_id = (address >> 13) & 3;
-    let reg = (address & 0x3FF) >> 2;
-    match reg as usize {
-        RDRAM_MODE_REG => device.pi.regs[reg as usize] ^ 0xc0c0c0c0,
-        0x80 => 0x00000000, //Row, needed for libdragon
-        _ => device.rdram.regs[chip_id as usize][reg as usize],
-    }
+    register(address).map_or(0, |(chip, reg)| device.rdram.regs[chip][reg])
+}
+
+fn register(address: u64) -> Option<(usize, usize)> {
+    // Each chip mirrors its 64-byte bank through the first 512 bytes.
+    // Reserved slots and the row window read zero and ignore writes.
+    let reg = ((address >> 2) & 15) as usize;
+    (address & 0x200 == 0 && reg < RDRAM_REGS_COUNT)
+        .then_some((((address >> 13) & 3) as usize, reg))
 }
 
 pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u32) {
-    let chip_id = (address >> 13) & 3;
-    let reg = (address & 0x3FF) >> 2;
-    device::memory::masked_write_32(
-        &mut device.rdram.regs[chip_id as usize][reg as usize],
-        value,
-        mask,
-    )
+    if let Some((chip, reg)) = register(address) {
+        device::memory::masked_write_32(&mut device.rdram.regs[chip][reg], value, mask)
+    }
 }
 
 pub fn init(device: &mut device::Device) -> std::io::Result<()> {
@@ -260,14 +266,20 @@ pub fn init(device: &mut device::Device) -> std::io::Result<()> {
     #[cfg(feature = "achievements")]
     crate::retroachievements::set_rdram(device.rdram.mem.as_ptr(), device.rdram.size as usize);
 
-    // hack, skip RDRAM initialization
+    // IPL initialization is skipped. Seed the post-boot values seen in
+    // nemu64-test's RDRAM register sweep for both memory configurations.
+    for regs in &mut device.rdram.regs {
+        regs[RDRAM_CONFIG_REG] = 0xb419_0010;
+        regs[RDRAM_DELAY_REG] = 0x2b3b_1a0b;
+        regs[RDRAM_RAS_INTERVAL_REG] = 0x101c_0a04;
+    }
+    // Publish the installed size at both IPL handoff locations.
     device
         .rdram
         .mem
         .get_mut(0x318..0x318 + 4)
         .unwrap_or(&mut [0; 4])
         .copy_from_slice(&device.rdram.size.to_ne_bytes());
-    // hack, skip RDRAM initialization
     device
         .rdram
         .mem

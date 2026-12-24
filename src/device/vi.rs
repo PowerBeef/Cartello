@@ -31,6 +31,13 @@ pub struct Vi {
 }
 
 impl Vi {
+    // The RI tracks 1 MiB banks. Use the active framebuffer origin for
+    // a bank-level contention estimate without tracing individual pixels.
+    pub(super) fn scanout_bank(&self) -> Option<u64> {
+        (self.regs[VI_STATUS_REG] & VI_TYPE_MASK >= 2)
+            .then_some(u64::from(self.regs[VI_ORIGIN_REG] & 0x00ff_ffff) >> 20)
+    }
+
     fn configured_half_lines(&self) -> u64 {
         let v_sync = self.regs[VI_V_SYNC_REG] & VI_V_MASK;
         if self.regs[VI_STATUS_REG] & VI_TYPE_MASK == 0 || v_sync == 0 {

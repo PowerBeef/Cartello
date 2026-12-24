@@ -10,15 +10,21 @@ Run these commands from the checkout root on an Apple silicon Mac with a graphic
 ./macOS/build.sh test
 ./macOS/build.sh
 python3 -B -m unittest discover -s macOS/Tests
-python3 -B macOS/Tools/setup.py base
+python3 -B macOS/Tools/setup.py base timing cycle cop0hazard
 python3 -B macOS/Tests/accuracy.py base --baseline macOS/Tests/nemu-base.json
+python3 -B macOS/Tests/accuracy.py timing --baseline macOS/Tests/nemu-timing.json
+python3 -B macOS/Tests/accuracy.py cycle --baseline macOS/Tests/nemu-cycle.json
 ```
 
 The pinned [nemu64-test](https://github.com/thelemmy/nemu64-test/tree/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b) base suite runs in a public KosmicKrisp helper against disposable storage. The ISViewer adapter requires a marked test root and explicit opt-in. It writes at most 8 MiB of guest text outside the control stream. No diagnostic fields enter the saved device.
 
-The [reviewed baseline](Tests/nemu-base.json) has **2,802 passes and 1,887 failures out of 4,689 tests**. The largest failure groups include COP1 arithmetic and conversions. A matching baseline means the same failures remain. Two independent runs agreed on the image, names, counts and multiset of failure IDs. An earlier image layout hit an exception storm during privilege testing. Preserve the toolchain and path remapping when reproducing the image. Treat a changed binary as a new test input.
+The [reviewed baseline](Tests/nemu-base.json) has **4,689 passes and zero failures**. Two runs agreed on the guest image, test names, counts and empty set of failure IDs. Keep the image and names digests fixed when comparing results. Treat any new failure as a regression. Preserve the toolchain and path remapping when reproducing the image.
 
-Add `--output target/lab/before.json` on a reference run to retain the failure IDs. Use an unused filename. On the candidate run, use `--baseline target/lab/before.json --output target/lab/after.json`. A full baseline allows improvements and rejects added failures. The compact tracked fingerprint requires review for *any* change. An unbaselined run returns failure if the guest reports failures. Empty, incomplete, timed-out or mismatched runs cannot pass. Build and run other groups separately with the same group name, for example `timing`, `cycle` or `cop0hazard`. Those groups have no approved baseline here.
+The [timing baseline](Tests/nemu-timing.json) has **1,616 passes** and the [cycle baseline](Tests/nemu-cycle.json) has **9 passes**. Both have zero failures. These suites measure guest behavior. They provide limited coverage of the CPU pipeline and memory system. The [PI regression](../docs/n64/pi-dma.md) includes an optional hardware capture sweep.
+
+Run `python3 -B macOS/Tests/accuracy.py cop0hazard` separately. It currently returns a failure status with **3 passes and 2 failures**. Both failures include a pending timer bit after Count wraps. The [CPU investigation](../docs/n64/cpu-memory.md#two-outstanding-cp0-hazard-assertions) describes the control experiment. Keep the original guest intact for regression testing.
+
+Add `--output target/lab/before.json` on a reference run to retain the failure IDs. Use an unused filename. On the candidate run, use `--baseline target/lab/before.json --output target/lab/after.json`. A full baseline allows improvements and rejects added failures. The compact tracked fingerprint requires review for *any* change. An unbaselined run returns failure if the guest reports failures. Empty, incomplete, timed-out or mismatched runs cannot pass. Compare each group against its own input and test manifest. See the [RSP timing notes](../docs/n64/rcp.md) for counter interpretation.
 
 The base suite exposed stores to the read-only PIF boot ROM, partial and doubleword MI repeat writes and cached kernel physical addressing. The fixes preserve the serialized register and memory layout. See [save transfer and driver tests](README.md#graphical-checks) for the separate release checks.
 

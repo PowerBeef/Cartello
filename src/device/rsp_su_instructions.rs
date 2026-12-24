@@ -525,7 +525,6 @@ pub fn bgezal(device: &mut device::Device, opcode: u32) {
 }
 
 pub fn mfc0(device: &mut device::Device, opcode: u32) {
-    device.rsp.cpu.cycle_counter += 2;
     let was_sync_point = device.rsp.cpu.sync_point;
     if rd(opcode) < device::rsp_interface::SP_REGS_COUNT as u32 {
         device.rsp.cpu.gpr[rt(opcode) as usize] = device::rsp_interface::read_regs(

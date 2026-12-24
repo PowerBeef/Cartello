@@ -74,21 +74,15 @@ pub fn read_mem(
     }
 }
 
-pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u32) {
+pub fn write_mem(device: &mut device::Device, address: u64, value: u32, _mask: u32) {
     let mut masked_address = address as usize & PIF_MASK;
     if masked_address < PIF_RAM_OFFSET {
         // The boot ROM is read-only. A store must not touch PIF RAM or trigger SI.
         return;
     }
     masked_address -= PIF_RAM_OFFSET;
-    let mut data = u32::from_be_bytes(
-        device.pif.ram[masked_address..masked_address + 4]
-            .try_into()
-            .unwrap(),
-    );
-    device::memory::masked_write_32(&mut data, value, mask);
-    device.pif.ram[masked_address..masked_address + 4].copy_from_slice(&data.to_be_bytes());
-
+    // PIF RAM accepts the entire shifted bus word even for SB/SH.
+    device.pif.ram[masked_address..masked_address + 4].copy_from_slice(&value.to_be_bytes());
     device::si::io_write(device);
 }
 
