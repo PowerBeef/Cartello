@@ -1,31 +1,16 @@
-#[cfg(target_os = "android")]
-pub mod android;
-#[cfg(target_os = "macos")]
 pub mod apple;
 pub mod audio;
-#[cfg(feature = "gui")]
-pub mod cheats;
 pub mod config;
-#[cfg(feature = "gui")]
-pub mod gui;
 pub mod input;
 pub mod input_profile;
-#[cfg(all(feature = "gui", target_os = "macos"))]
-pub mod macos;
-#[cfg(feature = "gui")]
-pub mod netplay;
-#[cfg(feature = "gui")]
-pub mod retroachievements;
 pub mod storage;
+#[cfg(feature = "dev-usb")]
 pub mod usb;
 pub mod video;
-#[cfg(all(feature = "gui", not(target_os = "android")))]
-pub mod vru;
 
 use crate::savestates;
 
-pub const APP_ID: &str = "io.github.powerbeef.cartello";
-
+#[cfg(any(feature = "netplay", feature = "achievements"))]
 pub fn install_default_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         rustls::crypto::aws_lc_rs::default_provider()
@@ -34,32 +19,13 @@ pub fn install_default_crypto_provider() {
     }
 }
 
+#[cfg(feature = "achievements")]
 pub static WEB_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
     install_default_crypto_provider();
-
-    let mut builder = reqwest::Client::builder();
-
-    builder = builder.user_agent(format!(
-        "{}/{}",
-        env!("CARGO_PKG_NAME"),
-        env!("GIT_DESCRIBE")
-    ));
-
-    #[cfg(target_os = "android")]
-    {
-        let root_store = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-        builder = builder.tls_backend_preconfigured(tls);
-    }
-
-    builder.build().unwrap()
+    reqwest::Client::builder()
+        .user_agent(concat!("Cartello/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .unwrap()
 });
 
 #[derive(Default, Clone)]
@@ -85,7 +51,7 @@ unsafe impl Sync for Audio {}
 #[derive(Default)]
 pub struct Input {
     pub keyboard_state: *const bool,
-    pub controllers: [input::Controllers; 4],
+    pub previous_pads: [u32; 4],
 }
 
 unsafe impl Send for Input {}
@@ -96,6 +62,7 @@ pub struct Storage {
     pub save_type: Vec<storage::SaveTypes>,
     pub paths: storage::Paths,
     pub saves: storage::Saves,
+    pub writer: storage::SaveWriter,
     pub save_state_slot: u32,
 }
 
@@ -113,6 +80,7 @@ pub struct Video {
 unsafe impl Send for Video {}
 unsafe impl Sync for Video {}
 
+#[cfg(feature = "dev-usb")]
 #[derive(Default)]
 pub struct Usb {
     pub usb_tx: Option<tokio::sync::mpsc::UnboundedSender<usb::UsbData>>,
@@ -123,7 +91,6 @@ pub struct Usb {
 pub struct GameSettings {
     pub overclock: bool,
     pub disable_expansion_pak: bool,
-    pub cheats: rustc_hash::FxHashMap<String, Option<String>>,
     pub load_savestate_slot: Option<u32>,
     pub rng_seed: Option<u64>,
 }
@@ -152,7 +119,6 @@ impl Default for SpeedLimiter {
 
 #[derive(Default)]
 pub struct Ui {
-    #[cfg(target_os = "macos")]
     pub apple: Option<apple::Callbacks>,
     pub dirs: Dirs,
     pub config: config::Config,
@@ -162,6 +128,7 @@ pub struct Ui {
     pub input: Input,
     pub storage: Storage,
     pub video: Video,
+    #[cfg(feature = "dev-usb")]
     pub usb: Usb,
     pub speed_limiter: SpeedLimiter,
     pub savestate: savestates::Savestate,
@@ -169,23 +136,10 @@ pub struct Ui {
 
 pub fn sdl_hints() {
     unsafe {
-        std::env::set_var("__NV_PRIME_RENDER_OFFLOAD", "1");
-
-        let hint = std::ffi::CString::new("1").unwrap();
         sdl3_sys::everything::SDL_SetHint(
-            sdl3_sys::everything::SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
-            hint.as_ptr(),
+            sdl3_sys::everything::SDL_HINT_APP_ID,
+            c"io.github.powerbeef.cartello".as_ptr(),
         );
-        sdl3_sys::everything::SDL_SetHint(
-            sdl3_sys::everything::SDL_HINT_ANDROID_ALLOW_RECREATE_ACTIVITY,
-            hint.as_ptr(),
-        );
-        sdl3_sys::everything::SDL_SetHint(
-            sdl3_sys::everything::SDL_HINT_ANDROID_TRAP_BACK_BUTTON,
-            hint.as_ptr(),
-        );
-        let app_id = std::ffi::CString::new(APP_ID).unwrap();
-        sdl3_sys::everything::SDL_SetHint(sdl3_sys::everything::SDL_HINT_APP_ID, app_id.as_ptr());
     }
 }
 
@@ -205,10 +159,6 @@ pub fn try_ttf_init() -> bool {
     unsafe { sdl3_ttf_sys::ttf::TTF_Init() }
 }
 
-pub fn ttf_init() {
-    assert!(try_ttf_init(), "Could not initialize TTF");
-}
-
 pub fn sdl_close() {
     unsafe {
         sdl3_ttf_sys::ttf::TTF_Quit();
@@ -217,10 +167,6 @@ pub fn sdl_close() {
 }
 
 pub fn get_dirs() -> Dirs {
-    #[cfg(target_os = "android")]
-    return android::get_dirs();
-
-    #[cfg(target_os = "macos")]
     if let Some(path) = apple::test_root() {
         return Dirs {
             config_dir: path.join("config"),
@@ -228,29 +174,21 @@ pub fn get_dirs() -> Dirs {
             cache_dir: path.join("cache"),
         };
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        let exe_path = std::env::current_exe().unwrap();
-        let portable_dir = exe_path.parent();
-        let portable = portable_dir.unwrap().join("portable.txt").exists();
-        if portable {
-            Dirs {
-                config_dir: portable_dir.unwrap().join("portable_data").join("config"),
-                data_dir: portable_dir.unwrap().join("portable_data").join("data"),
-                cache_dir: portable_dir.unwrap().join("portable_data").join("cache"),
-            }
-        } else {
-            let folder = if cfg!(target_os = "macos") {
-                "Cartello"
-            } else {
-                "cartello"
-            };
-            Dirs {
-                config_dir: dirs::config_dir().unwrap().join(folder),
-                data_dir: dirs::data_dir().unwrap().join(folder),
-                cache_dir: dirs::cache_dir().unwrap().join(folder),
-            }
-        }
+    // Honor bundles with a pre-existing portable save directory.
+    let exe = std::env::current_exe().unwrap();
+    let directory = exe.parent().unwrap();
+    if directory.join("portable.txt").exists() {
+        let root = directory.join("portable_data");
+        return Dirs {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            cache_dir: root.join("cache"),
+        };
+    }
+    Dirs {
+        config_dir: dirs::config_dir().unwrap().join("Cartello"),
+        data_dir: dirs::data_dir().unwrap().join("Cartello"),
+        cache_dir: dirs::cache_dir().unwrap().join("Cartello"),
     }
 }
 
@@ -259,94 +197,21 @@ impl Ui {
         let dirs = get_dirs();
 
         Ui {
-            #[cfg(target_os = "macos")]
-            apple: None,
-            input: Input {
-                controllers: [
-                    input::Controllers {
-                        game_controller: std::ptr::null_mut(),
-                        joystick: std::ptr::null_mut(),
-                        guid: sdl3_sys::guid::SDL_GUID::default(),
-                        last_key_state: 0,
-                    },
-                    input::Controllers {
-                        game_controller: std::ptr::null_mut(),
-                        joystick: std::ptr::null_mut(),
-                        guid: sdl3_sys::guid::SDL_GUID::default(),
-                        last_key_state: 0,
-                    },
-                    input::Controllers {
-                        game_controller: std::ptr::null_mut(),
-                        joystick: std::ptr::null_mut(),
-                        guid: sdl3_sys::guid::SDL_GUID::default(),
-                        last_key_state: 0,
-                    },
-                    input::Controllers {
-                        game_controller: std::ptr::null_mut(),
-                        joystick: std::ptr::null_mut(),
-                        guid: sdl3_sys::guid::SDL_GUID::default(),
-                        last_key_state: 0,
-                    },
-                ],
-                keyboard_state: std::ptr::null_mut(),
-            },
+            config: config::Config::load(&dirs.config_dir),
             storage: Storage {
-                save_state_slot: 0,
-                save_type: vec![],
-                paths: storage::Paths {
-                    eep_file_path: std::path::PathBuf::new(),
-                    fla_file_path: std::path::PathBuf::new(),
-                    sra_file_path: std::path::PathBuf::new(),
-                    pak_file_path: std::path::PathBuf::new(),
-                    sdcard_file_path: std::path::PathBuf::new(),
-                    romsave_file_path: std::path::PathBuf::new(),
-                    savestate_file_path: std::path::PathBuf::new(),
-                },
                 saves: storage::Saves {
                     write_to_disk: true,
-                    eeprom: storage::Save {
-                        data: Vec::new(),
-                        write_pending: false,
-                    },
-                    sram: storage::Save {
-                        data: Vec::new(),
-                        write_pending: false,
-                    },
-                    flash: storage::Save {
-                        data: Vec::new(),
-                        write_pending: false,
-                    },
-                    mempak: storage::Save {
-                        data: Vec::new(),
-                        write_pending: false,
-                    },
-                    sdcard: storage::Save {
-                        data: Vec::new(),
-                        write_pending: false,
-                    },
-                    romsave: storage::RomSave {
-                        data: rustc_hash::FxHashMap::default(),
-                        write_pending: false,
-                    },
+                    ..Default::default()
                 },
+                ..Default::default()
             },
-            config: config::Config::new(),
-            game_id: String::new(),
-            game_hash: String::new(),
             audio: Audio {
-                audio_stream: std::ptr::null_mut(),
                 gain: 1.0,
                 frequency_ratio: 1.0,
                 ..Default::default()
             },
-            video: Video::default(),
-            usb: Usb {
-                usb_tx: None,
-                cart_rx: None,
-            },
             dirs,
-            speed_limiter: SpeedLimiter::default(),
-            savestate: savestates::Savestate::default(),
+            ..Default::default()
         }
     }
 }

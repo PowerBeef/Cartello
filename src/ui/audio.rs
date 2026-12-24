@@ -1,5 +1,4 @@
 use crate::device;
-use crate::netplay;
 use crate::ui;
 
 const BYTES_PER_FRAME: usize = 4; // Stereo, signed 16-bit samples.
@@ -122,7 +121,8 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
         return;
     }
 
-    if netplay::replaying_audio(device.netplay.as_ref()) {
+    #[cfg(feature = "netplay")]
+    if crate::netplay::replaying_audio(device.netplay.as_ref()) {
         return;
     }
 

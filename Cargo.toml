@@ -8,13 +8,15 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [features]
-kosmickrisp = []
-internal-moltenvk = ["kosmickrisp"]
-default = ["gui"]
-gui = ["dep:rfd", "dep:slint", "dep:open", "dep:slint-build", "dep:objc2", "dep:objc2-foundation", "dep:semver", "dep:obfstr", "dep:quick-xml", "dep:tokio-tungstenite"]
+# KosmicKrisp is always compiled. Public builds enable no optional services.
+default = []
+internal-moltenvk = []
+netplay = ["dep:matchbox_socket", "dep:ggrs", "dep:rustls", "dep:tokio"]
+achievements = ["dep:reqwest", "dep:discord-rich-presence", "dep:rustls", "tokio/time", "tokio/macros"]
+dev-usb = ["tokio/net", "tokio/io-util", "tokio/time", "tokio/macros"]
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
 zip = "9.0"
@@ -24,50 +26,25 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde-big-array = "0.5"
 sha2 = "0.11"
-tokio = {version = "1.46", features = ["rt-multi-thread", "fs", "process", "macros"] }
+tokio = { version = "1.46", features = ["rt-multi-thread", "sync"], optional = true }
 spin_sleep = "1.3"
 encoding_rs = "0.8"
-mimalloc = "0.1"
 regex = "1.11"
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
-matchbox_socket = "0.15"
-ggrs = { version = "0.13", features = ["sync-send"] }
+matchbox_socket = { version = "0.15", optional = true }
+ggrs = { version = "0.13", features = ["sync-send"], optional = true }
 rustc-hash = "2.1"
-futures = "0.3"
 rand = { version = "0.10", features = ["serde"] }
 fatfs = "0.3"
-semver = { version = "1.0", optional = true }
 postcard = { version = "1.1", features = ["use-std"] }
-clap = { version = "4.5", features = ["derive"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy", "json", "query"] }
-discord-rich-presence = "1.1"
-quick-xml = { version = "0.43", optional = true }
-obfstr = { version = "0.4", optional = true }
-rustls = "0.23"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-slint = { version = "1.16", default-features = false, features = ["compat-1-2", "std", "unstable-winit-030", "backend-winit", "renderer-femtovg-wgpu", "accessibility"], optional = true }
-rfd = {version = "0.18", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy"], optional = true }
+discord-rich-presence = { version = "1.1", optional = true }
+rustls = { version = "0.23", optional = true }
 dirs = "7.0"
-open = { version = "5.3", optional = true }
 sdl3-sys = { version = "0.7", features = ["build-from-source-static"] }
 sdl3-ttf-sys = { version = "0.7", features = ["build-static-vendored", "no-sdlttf-harfbuzz", "no-sdlttf-plutosvg"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
-slint = { version = "1.16", default-features = false, features = ["compat-1-2", "std", "backend-android-activity-06", "accessibility"], optional = true }
-jni = "0.22"
-sdl3-sys = { version = "0.7", features = ["build-from-source"] }
-sdl3-ttf-sys = { version = "0.7", features = ["build-from-source", "no-sdlttf-harfbuzz", "no-sdlttf-plutosvg"] }
-webpki-roots = "1.0"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSAppleEventManager", "NSAppleEventDescriptor", "NSURL", "NSNotification", "NSString", "objc2-core-services"] }
-
 [build-dependencies]
-winresource = "0.1"
 bindgen = "0.73"
-slint-build = { version = "1.12", optional = true }
 cc = { version = "1.2", features = ["parallel"] }
 
 [profile.release]
@@ -78,9 +55,3 @@ strip = true
 inherits = "release"
 debug = true
 strip = false
-
-[package.metadata.bundle]
-name = "Cartello"
-identifier = "io.github.powerbeef.cartello"
-category = "public.app-category.games"
-icon = ["data/icon/cartello_128x128.png","data/icon/cartello_256x256.png","data/icon/cartello_512x512.png"]

@@ -1,6 +1,47 @@
-use crate::{device, netplay, ui};
+#[cfg(feature = "netplay")]
+use crate::netplay;
+use crate::{device, ui};
 use std::io::Read;
 use std::io::Write;
+
+// Serialize cartridge and state writes in request order. A session drains this
+// queue before tearing down the video overlay and exiting the player process.
+type WriteTask = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+pub struct SaveWriter {
+    worker: Option<(
+        std::sync::mpsc::SyncSender<WriteTask>,
+        std::thread::JoinHandle<()>,
+    )>,
+}
+
+impl SaveWriter {
+    pub fn enqueue(&mut self, write: impl FnOnce() + Send + 'static) {
+        let (sender, _) = self.worker.get_or_insert_with(|| {
+            let (sender, receiver) = std::sync::mpsc::sync_channel::<WriteTask>(4);
+            let thread = std::thread::spawn(move || {
+                for write in receiver {
+                    write();
+                }
+            });
+            (sender, thread)
+        });
+        if let Err(error) = sender.send(Box::new(write)) {
+            // If the worker has exited, still persist this request.
+            error.0();
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if let Some((sender, thread)) = self.worker.take() {
+            drop(sender);
+            if thread.join().is_err() {
+                eprintln!("Save worker stopped unexpectedly");
+            }
+        }
+    }
+}
 
 #[derive(PartialEq)]
 pub enum SaveTypes {
@@ -258,8 +299,11 @@ pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
     ));
 }
 
-pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_seed: u8) {
-    if netplay.is_none() || netplay.as_ref().unwrap().player_number == 0 {
+pub fn load_saves(device: &mut device::Device) {
+    let owns_saves = device.owns_saves();
+    let ui = &mut device.ui;
+    let cic_seed = device.cart.cic_seed;
+    if owns_saves {
         let eep = std::fs::read(&ui.storage.paths.eep_file_path);
         if let Ok(eep) = eep {
             ui.storage.saves.eeprom.data = eep;
@@ -289,28 +333,13 @@ pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_s
         }
     }
 
-    if netplay.is_some() {
-        if netplay.as_ref().unwrap().player_number == 0 {
-            netplay::send_save(
-                netplay.as_mut().unwrap(),
-                "eep",
-                &ui.storage.saves.eeprom.data,
-            );
-            netplay::send_save(
-                netplay.as_mut().unwrap(),
-                "sra",
-                &ui.storage.saves.sram.data,
-            );
-            netplay::send_save(
-                netplay.as_mut().unwrap(),
-                "fla",
-                &ui.storage.saves.flash.data,
-            );
-            netplay::send_save(
-                netplay.as_mut().unwrap(),
-                "mpk",
-                &ui.storage.saves.mempak.data,
-            );
+    #[cfg(feature = "netplay")]
+    if let Some(netplay) = &mut device.netplay {
+        if netplay.player_number == 0 {
+            netplay::send_save(netplay, "eep", &ui.storage.saves.eeprom.data);
+            netplay::send_save(netplay, "sra", &ui.storage.saves.sram.data);
+            netplay::send_save(netplay, "fla", &ui.storage.saves.flash.data);
+            netplay::send_save(netplay, "mpk", &ui.storage.saves.mempak.data);
 
             let mut compressed_sd = Vec::new();
             if !ui.storage.saves.sdcard.data.is_empty()
@@ -318,7 +347,7 @@ pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_s
             {
                 compressed_sd = file_data;
             }
-            netplay::send_save(netplay.as_mut().unwrap(), "img", &compressed_sd);
+            netplay::send_save(netplay, "img", &compressed_sd);
 
             let mut compressed_romsave = Vec::new();
             if !ui.storage.saves.romsave.data.is_empty()
@@ -327,31 +356,15 @@ pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_s
             {
                 compressed_romsave = compressed_file_data;
             }
-            netplay::send_save(netplay.as_mut().unwrap(), "rom", &compressed_romsave);
+            netplay::send_save(netplay, "rom", &compressed_romsave);
         } else {
-            netplay::receive_save(
-                netplay.as_mut().unwrap(),
-                "eep",
-                &mut ui.storage.saves.eeprom.data,
-            );
-            netplay::receive_save(
-                netplay.as_mut().unwrap(),
-                "sra",
-                &mut ui.storage.saves.sram.data,
-            );
-            netplay::receive_save(
-                netplay.as_mut().unwrap(),
-                "fla",
-                &mut ui.storage.saves.flash.data,
-            );
-            netplay::receive_save(
-                netplay.as_mut().unwrap(),
-                "mpk",
-                &mut ui.storage.saves.mempak.data,
-            );
+            netplay::receive_save(netplay, "eep", &mut ui.storage.saves.eeprom.data);
+            netplay::receive_save(netplay, "sra", &mut ui.storage.saves.sram.data);
+            netplay::receive_save(netplay, "fla", &mut ui.storage.saves.flash.data);
+            netplay::receive_save(netplay, "mpk", &mut ui.storage.saves.mempak.data);
 
             let mut compressed_sd = Vec::new();
-            netplay::receive_save(netplay.as_mut().unwrap(), "img", &mut compressed_sd);
+            netplay::receive_save(netplay, "img", &mut compressed_sd);
             if !compressed_sd.is_empty()
                 && let Ok(file_data) = decompress_file(&compressed_sd, "save")
             {
@@ -359,7 +372,7 @@ pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_s
             }
 
             let mut compressed_romsave = Vec::new();
-            netplay::receive_save(netplay.as_mut().unwrap(), "rom", &mut compressed_romsave);
+            netplay::receive_save(netplay, "rom", &mut compressed_romsave);
             if !compressed_romsave.is_empty()
                 && let Ok(romsave_bytes) = decompress_file(&compressed_romsave, "save")
                 && let Ok(romsave_data) = postcard::from_bytes(&romsave_bytes)
@@ -449,7 +462,7 @@ fn writeback_sdcard(device: &mut device::Device) {
 }
 
 pub fn write_saves(device: &mut device::Device) {
-    if device.netplay.is_none() || device.netplay.as_ref().unwrap().player_number == 0 {
+    if device.owns_saves() {
         if device.ui.storage.saves.write_to_disk {
             if device.ui.storage.saves.eeprom.write_pending {
                 write_save(&mut device.ui, SaveTypes::Eeprom16k)
@@ -550,9 +563,45 @@ fn write_save(ui: &mut ui::Ui, save_type: SaveTypes) {
             };
         }
     }
-    tokio::spawn(async move {
-        if let Err(e) = tokio::fs::write(save_path, save_data).await {
+    ui.storage.writer.enqueue(move || {
+        if let Err(e) = std::fs::write(save_path, save_data) {
             eprintln!("Error writing save: {}", e);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_writes_finish_in_order_before_exit() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut writer = SaveWriter::default();
+        for n in 0..10 {
+            let sender = tx.clone();
+            writer.enqueue(move || sender.send(n).unwrap());
+        }
+        writer.finish();
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn cartridge_saves_keep_their_postcard_layout() {
+        // Each byte vector is followed by its write-pending flag. The map and
+        // write-to-disk flag follow the five cartridge/accessory payloads.
+        let legacy = [1, 1, 0, 1, 2, 0, 1, 3, 0, 1, 4, 0, 1, 5, 0, 1, 6, 7, 0, 1];
+        let saves: Saves = postcard::from_bytes(&legacy).unwrap();
+        assert_eq!(saves.eeprom.data, [1]);
+        assert_eq!(saves.sram.data, [2]);
+        assert_eq!(saves.flash.data, [3]);
+        assert_eq!(saves.mempak.data, [4]);
+        assert_eq!(saves.sdcard.data, [5]);
+        assert_eq!(saves.romsave.data[&6], 7);
+        assert!(saves.write_to_disk);
+        assert_eq!(postcard::to_stdvec(&saves).unwrap(), legacy);
+    }
 }

@@ -1,10 +1,9 @@
-use crate::{cheats, device, retroachievements, ui};
-#[cfg(target_arch = "aarch64")]
+#[cfg(feature = "achievements")]
+use crate::retroachievements;
+use crate::{cheats, device, ui};
 use device::__m128i;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
-#[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
 
 struct M128iArrayVisitor<const N: usize>;
 
@@ -94,11 +93,43 @@ where
 
 #[derive(Default)]
 pub struct Savestate {
+    // Opaque progress from an existing state must survive a save or rewind
+    // when the achievements service is absent or inactive.
+    preserved_progress: Vec<u8>,
     pub save_state: bool,
     pub load_state: bool,
     pub load_rewind: bool,
     pub last_rewind_saved: f64,
     pub rewind_pool: std::collections::BTreeMap<i32, SavestateData>,
+}
+
+impl Savestate {
+    fn capture_progress(&self, output: &mut Vec<u8>) {
+        #[cfg(feature = "achievements")]
+        {
+            let size = retroachievements::state_size();
+            if size != 0 {
+                output.resize(size, 0);
+                retroachievements::save_state(output.as_mut_ptr(), size);
+                return;
+            }
+        }
+        output.clone_from(&self.preserved_progress);
+    }
+
+    fn restore_progress(&mut self, data: &[u8]) {
+        self.preserved_progress.clear();
+        self.preserved_progress.extend_from_slice(data);
+        #[cfg(feature = "achievements")]
+        if retroachievements::state_size() != 0 {
+            let ptr = if data.is_empty() {
+                std::ptr::null()
+            } else {
+                data.as_ptr()
+            };
+            retroachievements::load_state(ptr, data.len());
+        }
+    }
 }
 
 const REWIND_POOL_SIZE: usize = 30;
@@ -122,7 +153,7 @@ impl SavestateData {
 }
 
 pub fn process_savestates(device: &mut device::Device) {
-    let save_rewind = if device.netplay.is_none()
+    let save_rewind = if !device.online()
         && device.ui.config.emulation.rewind
         && device.vi.elapsed_time - device.ui.savestate.last_rewind_saved > 1.0
     {
@@ -168,8 +199,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
     state.rdp_state.resize(ui::video::state_size(), 0);
     ui::video::save_state(state.rdp_state.as_mut_ptr());
 
-    state.ra_state.resize(retroachievements::state_size(), 0);
-    retroachievements::save_state(state.ra_state.as_mut_ptr(), state.ra_state.len());
+    device.ui.savestate.capture_progress(&mut state.ra_state);
 
     state.device.clone_state(device);
     state.saves.copy_from(&device.ui.storage.saves);
@@ -182,7 +212,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
     let save_path = device.ui.storage.paths.savestate_file_path.clone();
     let save_state_slot = device.ui.storage.save_state_slot;
 
-    tokio::spawn(async move {
+    device.ui.storage.writer.enqueue(move || {
         let compressed_file = if let Ok(device_data) = postcard::to_stdvec(&state.device)
             && let Ok(saves_data) = postcard::to_stdvec(&state.saves)
             && let Ok(compressed_file) = ui::storage::compress_file(&[
@@ -196,7 +226,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
             None
         };
         let error = if let Some(compressed_file) = compressed_file {
-            if let Err(e) = tokio::fs::write(save_path, compressed_file).await {
+            if let Err(e) = std::fs::write(save_path, compressed_file) {
                 eprintln!("Error writing savestate: {}", e);
                 true
             } else {
@@ -222,7 +252,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
 }
 
 pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: Option<i32>) {
-    if retroachievements::get_hardcore() {
+    if crate::hardcore_enabled() {
         ui::video::onscreen_message(
             "Cannot load savestate in RA hardcore mode",
             ui::video::MESSAGE_LENGTH_MESSAGE_SHORT,
@@ -230,6 +260,10 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
         return;
     }
 
+    if !rewind {
+        // A load can immediately follow a save to the same slot.
+        device.ui.storage.writer.finish();
+    }
     let rollback = rewind && rewind_frame.is_some();
     let loaded = if rewind && let Some(rewind_frame) = rewind_frame {
         // Keep the entry: GGRS does not re-save the frame it rolls back to, and may
@@ -269,7 +303,6 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
         state_data.is_some_and(|state| apply_state(device, &state, true))
     };
 
-    #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() && !rewind && !rollback {
         println!("CARTELLO_V1 LOAD {}", if loaded { "ok" } else { "failed" });
     }
@@ -297,7 +330,7 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
                 ),
                 ui::video::MESSAGE_LENGTH_MESSAGE_VERY_SHORT,
             )
-        } else if device.netplay.is_none() {
+        } else if !device.online() {
             (
                 "Failed to rewind".to_string(),
                 ui::video::MESSAGE_LENGTH_MESSAGE_VERY_SHORT,
@@ -362,11 +395,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
 
     ui::video::load_state(device, state.rdp_state.as_ptr(), state.rdp_state.len());
 
-    if !state.ra_state.is_empty() {
-        retroachievements::load_state(state.ra_state.as_ptr(), state.ra_state.len());
-    } else {
-        retroachievements::load_state(std::ptr::null(), 0);
-    }
+    device.ui.savestate.restore_progress(&state.ra_state);
 
     if run_cheats && device.cheats.enabled {
         cheats::execute_cheats(device);
@@ -398,4 +427,16 @@ pub fn default_memory_read()
 
 pub fn default_memory_write() -> [fn(&mut device::Device, u64, u32, u32); 0x2000] {
     [device::unmapped::write_mem; 0x2000]
+}
+
+#[cfg(all(test, not(feature = "achievements")))]
+#[test]
+fn offline_state_preserves_opaque_achievement_progress() {
+    let mut session = Savestate::default();
+    let mut buffer = Vec::new();
+    for bytes in [&[0, 0xFE, 0xFF, 0x80][..], &[42], &[]] {
+        session.restore_progress(bytes);
+        session.capture_progress(&mut buffer);
+        assert_eq!(buffer, bytes);
+    }
 }

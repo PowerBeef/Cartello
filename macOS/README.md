@@ -72,6 +72,8 @@ The public, internal and profiling apps share library and save data. Avoid runni
 
 To back up your progress, copy the **Cartello** folder in Application Support. Back up the games themselves separately. Each app variant keeps its own play settings in macOS preferences.
 
+Cartello reads existing `config.json` Transfer Pak paths and `cheats.json` selections without rewriting either file. Sessions with no selected cheats skip the bundled cheat catalog. Cartridge writes and state snapshots complete in order before the player closes. State files retain the `device`, `saves`, `rdp_state` and `ra_state` members. An offline session carries existing achievement bytes through saves and rewind without advancing progress.
+
 ### Moving from Gopher64 Metal
 
 On its first normal launch, Cartello looks in `~/Library/Application Support/` for `Gopher64 Metal/Library.json`, `gopher64/saves` and `gopher64/states`. It copies each item only if the corresponding Cartello destination is missing. It leaves the originals in place and skips existing directories without merging their contents. It also imports previous play settings if Cartello has none.
@@ -132,6 +134,22 @@ The internal app starts with KosmicKrisp. In **Settings → Internal comparison*
 
 Use `./macOS/build.sh internal swift` to rebuild just the internal Swift code. The public build and archive require no MoltenVK installation. The separate instrumented build is described under [Profile gameplay locally](#profile-gameplay-locally).
 
+### Optional developer services
+
+The normal app, comparison and profiling builds omit online services. Only the internal script mode accepts the following opt-in.
+
+```sh
+CARTELLO_DEV_SERVICES=1 ./macOS/build.sh internal
+```
+
+This replaces the local comparison app with a service-enabled variant in the same output folder. Use the same flag for a Swift-only rebuild. Run `./macOS/build.sh internal` again to restore the offline comparison app. The public build and archive remain separate.
+
+| Cargo feature | Activation |
+| --- | --- |
+| `netplay` | The developer player accepts an optional `netplay` object in its settings JSON with `server_addr`, zero-based `player_number`, `number_of_players` and `input_delay`. The old lobby UI is retired. |
+| `achievements` | Uses an existing enabled `retroachievements.json` and saved token in softcore mode. Discord presence also requires rich presence enabled and `CARTELLO_DISCORD_APP_ID`. |
+| `dev-usb` | Set `emulation.usb` in the legacy config to enable the development bridge. The default listener is `localhost:48646`. Ordinary USB gamepads use GameController independently. |
+
 ## Troubleshooting
 
 | Symptom | What to do |
@@ -139,7 +157,7 @@ Use `./macOS/build.sh internal swift` to rebuild just the internal Swift code. T
 | A game disappeared after moving folders | Add the new location with **⌥⌘O**. Check the file with **Show in Finder** before removing obsolete library entries. |
 | A second controller is connected but cannot join | Open **Controllers** with **⌘4**, inspect its port and raise **Minimum players** before relaunching the game. |
 | Startup reports a missing or invalid graphics driver | Keep the whole app bundle together. Reinstall the app or make a full public build. Copy **Game → Copy Graphics Details** from the library if enabled. |
-| A Swift-only build refuses a stale or mismatched core | Run the full build for the same variant. Check that both submodules are initialized. |
+| A Swift-only build refuses a stale or mismatched core | Run the full build for the same variant. Initialize sse2neon, plus rcheevos for developer services. |
 | Xcode names an old module cache path after moving the checkout | Quit any build in progress. Move `target/Modules` aside and rebuild using the commands below. |
 | A build refuses to replace an app containing `portable_data` | Quit the player and back up that directory outside the bundle before replacing the app. |
 
@@ -180,6 +198,12 @@ The internal suite checks driver isolation, state transfer, memory paths and out
 ./macOS/build.sh internal test
 python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
 python3 -B macOS/Tests/qualification.py
+```
+
+To check a save-format change, keep a trusted copy of the previous public app outside `target` before rebuilding. Pass its path to the following command. It uses disposable synthetic cartridges with 4 MiB and 8 MiB emulated memory, transfers a state in both directions and checks its framebuffer, cartridge payload, graphics snapshot and offline achievement bytes.
+
+```sh
+python3 -B macOS/Tests/save_compatibility.py --previous "/path/to/previous/Cartello.app"
 ```
 
 Shader and Vulkan validation additionally need `spirv-tools` and `vulkan-validationlayers`.

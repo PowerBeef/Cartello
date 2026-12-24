@@ -50,14 +50,7 @@ pub fn process(
             write_reply(rx, &reply);
         }
         JCMD_CONTROLLER_READ => {
-            let input = if let Some(netplay) = &mut device.netplay {
-                netplay.inputs[channel]
-            } else if let Some(playback) = &device.bk2_playback {
-                playback.input(channel)
-            } else {
-                ui::input::get(&mut device.ui, channel)
-            };
-
+            let input = input_for_port(device, channel);
             let reply = input.data.to_ne_bytes();
             write_reply(rx, &reply);
             if input.pak_change_pressed && pak_type != PakType::None {
@@ -149,17 +142,28 @@ pub fn start_pak_switch(device: &mut device::Device, port: usize) {
     );
 }
 
+fn input_for_port(device: &mut device::Device, port: usize) -> ui::input::InputData {
+    #[cfg(feature = "netplay")]
+    if let Some(netplay) = &device.netplay {
+        return netplay.inputs[port];
+    }
+    if let Some(playback) = &device.bk2_playback {
+        return playback.input(port);
+    }
+    ui::input::get(&mut device.ui, port)
+}
+
 pub fn pak_switch_event(device: &mut device::Device) {
     for (i, channel) in device.pif.channels.iter_mut().enumerate() {
         if channel.change_pak != PakType::None {
             //stop rumble if it is on
-            if let Some(netplay) = &device.netplay {
-                if netplay.player_number == i {
-                    device::ui::input::set_rumble(&device.ui, 0, 0);
-                }
-            } else {
-                device::ui::input::set_rumble(&device.ui, i, 0);
-            }
+            ui::input::set_rumble(
+                &device.ui,
+                i,
+                0,
+                #[cfg(feature = "netplay")]
+                device.netplay.as_ref(),
+            );
 
             let new_pak_type = match channel.change_pak {
                 PakType::MemPak => PakType::RumblePak,

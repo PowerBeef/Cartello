@@ -1,24 +1,28 @@
 #![allow(non_camel_case_types)]
 #![allow(improper_ctypes)]
 
-#[cfg(target_arch = "aarch64")]
 #[derive(Copy, Clone)]
-#[allow(dead_code)]
+#[repr(transparent)]
 pub struct __m128i(std::arch::aarch64::int64x2_t);
-#[cfg(target_arch = "aarch64")]
-include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
-#[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
+// Single copy of the ARM compatibility bindings, also used by the NEON reference tests.
+mod simd {
+    use super::__m128i;
+    include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
+}
+use neon::_mm_setzero_si128;
 
 const N64_EXTENSIONS_UNCOMPRESSED: [&str; 8] =
     ["n64", "v64", "z64", "bin", "N64", "V64", "Z64", "BIN"];
 
 use rand::{Rng, SeedableRng};
 
-use crate::{cheats, netplay, retroachievements, ui};
+#[cfg(feature = "netplay")]
+use crate::netplay;
+#[cfg(feature = "achievements")]
+use crate::retroachievements;
+use crate::{cheats, ui};
 use std::io::Read;
 
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 #[path = "compat/neon.rs"]
 mod neon;
 
@@ -55,8 +59,8 @@ pub fn run_game(
     device: &mut Device,
     rom_contents: &[u8],
     game_settings: ui::GameSettings,
-    ra_config: retroachievements::RAConfig,
-    netplay_config: Option<netplay::NetplayConfig>,
+    #[cfg(feature = "achievements")] ra_config: retroachievements::RAConfig,
+    #[cfg(feature = "netplay")] netplay_config: Option<netplay::NetplayConfig>,
 ) -> std::io::Result<()> {
     device.cpu.overclock = game_settings.overclock;
     if game_settings.disable_expansion_pak {
@@ -72,14 +76,16 @@ pub fn run_game(
     // rdram pointer is shared with parallel-rdp and retroachievements
     rdram::init(device)?;
 
-    ui::video::init(device, netplay_config.is_some())?;
-    #[cfg(target_os = "macos")]
-    if device.ui.apple.is_some() {
-        println!("CARTELLO_V1 RUNNING");
-    }
+    #[cfg(feature = "netplay")]
+    let online = netplay_config.is_some();
+    #[cfg(not(feature = "netplay"))]
+    let online = false;
+    ui::video::init(device, online)?;
+    println!("CARTELLO_V1 RUNNING");
     ui::audio::init(device);
-    ui::input::init(device, netplay_config.is_some());
+    ui::input::init(&mut device.ui);
 
+    #[cfg(feature = "netplay")]
     // must be after video init
     if let Some(netplay_config) = &netplay_config {
         device.netplay = netplay::init(
@@ -88,7 +94,6 @@ pub fn run_game(
             cart::rom::is_system_pal(rom_contents),
         );
         if device.netplay.is_none() {
-            ui::input::close(&mut device.ui);
             ui::audio::close(&mut device.ui);
             ui::video::close(&device.ui);
             return Ok(());
@@ -96,13 +101,13 @@ pub fn run_game(
     }
 
     init_rng_rtc(device, game_settings.rng_seed);
-    #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() && ui::apple::test_root().is_some() {
         device.cart.rtc_timestamp = 1_700_000_000;
     }
 
     // must be after video init
-    let (discord_watch_tx, discord_handle) = if ra_config.enabled && device.netplay.is_none() {
+    #[cfg(feature = "achievements")]
+    let (discord_watch_tx, discord_handle) = if ra_config.enabled && !device.online() {
         retroachievements::load_game(rom_contents, rom_contents.len(), ra_config.rich_presence)
     } else {
         (None, None)
@@ -121,19 +126,14 @@ pub fn run_game(
     vi::init(device);
 
     ui::storage::init(&mut device.ui, &device.cart.rom);
-    ui::storage::load_saves(&mut device.ui, &mut device.netplay, device.cart.cic_seed);
+    ui::storage::load_saves(device);
     ui::storage::format_saves(device);
 
-    if !retroachievements::get_hardcore() {
-        cheats::init(
-            device,
-            &ui::storage::get_game_crc(rom_contents),
-            game_settings.cheats,
-        );
+    if !crate::hardcore_enabled() {
+        cheats::init(device, &ui::storage::get_game_crc(rom_contents));
     }
 
     cpu::run(device);
-    #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() && ui::apple::test_root().is_some() {
         println!(
             "CARTELLO_V1 AUDIO_EMPTY {}",
@@ -141,17 +141,19 @@ pub fn run_game(
         );
     }
 
+    #[cfg(feature = "achievements")]
     retroachievements::unload_game(discord_watch_tx, discord_handle);
 
     if !device.ui.video.graphics_failed {
         ui::storage::write_saves(device);
     }
+    device.ui.storage.writer.finish();
 
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
         netplay::close(netplay);
     }
 
-    ui::input::close(&mut device.ui);
     ui::audio::close(&mut device.ui);
     ui::video::close(&device.ui);
     if device.ui.video.graphics_failed {
@@ -165,7 +167,10 @@ fn set_rng() -> rand::rngs::Xoshiro256PlusPlus {
 }
 
 fn init_rng_rtc(device: &mut Device, fixed_rng_seed: Option<u64>) {
-    let mut rng_seed = fixed_rng_seed.unwrap_or_else(|| set_rng().next_u64());
+    let rng_seed = fixed_rng_seed.unwrap_or_else(|| set_rng().next_u64());
+    #[cfg(feature = "netplay")]
+    let mut rng_seed = rng_seed;
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
         if netplay.player_number == 0 {
             netplay::send_rng(netplay, rng_seed);
@@ -179,6 +184,7 @@ fn init_rng_rtc(device: &mut Device, fixed_rng_seed: Option<u64>) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
         if netplay.player_number == 0 {
             netplay::send_rtc(netplay, device.cart.rtc_timestamp);
@@ -236,16 +242,13 @@ mod rom_tests {
     }
 }
 
-pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
+pub fn get_rom_contents(file_path: &std::path::Path) -> Option<Vec<u8>> {
     let mut contents = vec![];
     if file_path
         .extension()
         .unwrap_or_default()
         .eq_ignore_ascii_case("zip")
     {
-        #[cfg(target_os = "android")]
-        let zip_file = ui::android::get_file_from_uri(file_path)?;
-        #[cfg(not(target_os = "android"))]
         let zip_file = std::fs::File::open(file_path).ok()?;
         let mut archive = zip::ZipArchive::new(zip_file).ok()?;
         for i in 0..archive.len() {
@@ -265,9 +268,6 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
         .unwrap_or_default()
         .eq_ignore_ascii_case("7z")
     {
-        #[cfg(target_os = "android")]
-        let sevenz_file = ui::android::get_file_from_uri(file_path)?;
-        #[cfg(not(target_os = "android"))]
         let sevenz_file = std::fs::File::open(file_path).ok()?;
         let mut archive =
             sevenz_rust2::ArchiveReader::new(sevenz_file, sevenz_rust2::Password::empty()).ok()?;
@@ -292,9 +292,6 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
             )
             .ok()?;
     } else {
-        #[cfg(target_os = "android")]
-        let mut file = ui::android::get_file_from_uri(file_path)?;
-        #[cfg(not(target_os = "android"))]
         let mut file = std::fs::File::open(file_path).ok()?;
         file.read_to_end(&mut contents).ok()?;
     }
@@ -304,6 +301,7 @@ pub fn get_rom_contents(file_path: &std::path::PathBuf) -> Option<Vec<u8>> {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Device {
+    #[cfg(feature = "netplay")]
     #[serde(skip)]
     pub netplay: Option<netplay::Netplay>,
     #[serde(skip)]
@@ -335,6 +333,27 @@ pub fn zero_m128i() -> __m128i {
 }
 
 impl Device {
+    pub fn online(&self) -> bool {
+        #[cfg(feature = "netplay")]
+        return self.netplay.is_some();
+        #[cfg(not(feature = "netplay"))]
+        false
+    }
+
+    pub fn owns_saves(&self) -> bool {
+        #[cfg(feature = "netplay")]
+        return self.netplay.as_ref().is_none_or(|n| n.player_number == 0);
+        #[cfg(not(feature = "netplay"))]
+        true
+    }
+
+    pub fn in_rollback(&self) -> bool {
+        #[cfg(feature = "netplay")]
+        return netplay::in_rollback(self.netplay.as_ref());
+        #[cfg(not(feature = "netplay"))]
+        false
+    }
+
     pub fn clone_state(&mut self, device: &Device) {
         self.rng.clone_from(&device.rng);
         self.cpu.clone_from(&device.cpu);
@@ -358,14 +377,8 @@ impl Device {
     }
 
     pub fn new(with_ui: bool) -> Box<Device> {
-        let mut byte_swap: usize = 0;
-        let test: [u8; 4] = [1, 2, 3, 4];
-        // if the host computer is little endian, that means the RDRAM will be stored as little endian
-        // when accessing bytes in RDRAM, we need to swap them by XORing with the byte_swap value (3)
-        if u32::from_le_bytes(test) == u32::from_ne_bytes(test) {
-            byte_swap = 3;
-        }
         Box::new(Device {
+            #[cfg(feature = "netplay")]
             netplay: None,
             bk2_playback: None,
             ui: if with_ui {
@@ -373,7 +386,8 @@ impl Device {
             } else {
                 ui::Ui::default()
             },
-            byte_swap,
+            // Apple silicon stores the emulated big-endian words little-endian.
+            byte_swap: 3,
             cpu: cpu::Cpu {
                 cop0: cop0::Cop0 {
                     regs: [0; cop0::COP0_REGS_COUNT],

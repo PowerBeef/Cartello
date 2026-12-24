@@ -1,6 +1,4 @@
 use crate::device;
-#[cfg(target_os = "android")]
-use crate::ui;
 
 use std::io::{Read, Write};
 const MBC3_RTC_SECONDS: usize = 0;
@@ -76,9 +74,6 @@ enum CartType {
 }
 
 pub fn read_file(path: &str) -> Option<Vec<u8>> {
-    #[cfg(target_os = "android")]
-    let mut file = ui::android::get_file_from_uri(&std::path::PathBuf::from(path))?;
-    #[cfg(not(target_os = "android"))]
     let mut file = std::fs::File::open(path).ok()?;
 
     let mut contents = vec![];
@@ -166,9 +161,6 @@ pub fn save(
     elapsed_time: i64,
     ram_path: &std::string::String,
 ) {
-    if cfg!(target_os = "android") {
-        return;
-    }
     update_rtc_regs(gb_cart, elapsed_time);
 
     if let Ok(file) = std::fs::File::create(ram_path) {

@@ -24,18 +24,32 @@ pub struct CheatData {
 
 pub type Cheat = std::collections::BTreeMap<String, std::collections::BTreeMap<String, CheatData>>;
 
-pub fn init(
-    device: &mut device::Device,
-    game_crc: &str,
-    cheat_settings: rustc_hash::FxHashMap<String, Option<String>>,
-) {
-    let cheats = serde_json::from_slice::<Cheat>(include_bytes!("../data/cheats.json"))
-        .unwrap()
-        .get(game_crc)
-        .cloned()
-        .unwrap_or_default();
+pub fn init(device: &mut device::Device, game_crc: &str) {
+    let selected = ui::config::selected_cheats(&device.ui.dirs.config_dir, game_crc);
+    let decoded = decode(game_crc, &selected, include_bytes!("../data/cheats.json"));
+    if !decoded.is_empty() {
+        device.cheats.cheats = decoded;
+        device.cheats.enabled = true;
+        ui::video::onscreen_message("Cheats enabled", ui::video::MESSAGE_LENGTH_MESSAGE_SHORT);
+    }
+}
 
-    let re = regex::Regex::new(r"\?+").unwrap();
+fn decode(
+    game_crc: &str,
+    cheat_settings: &rustc_hash::FxHashMap<String, Option<String>>,
+    catalog: &[u8],
+) -> Vec<Vec<DecodedCheat>> {
+    // Leave the embedded catalog untouched on the normal launch path.
+    if cheat_settings.is_empty() {
+        return Vec::new();
+    }
+    let mut decoded = Vec::new();
+    let cheats = serde_json::from_slice::<Cheat>(catalog)
+        .expect("invalid bundled cheat catalog")
+        .remove(game_crc)
+        .unwrap_or_default();
+    static PLACEHOLDERS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\?+").unwrap());
     for cheat_setting in cheat_settings.iter() {
         if let Some(cheat_data) = cheats.get(cheat_setting.0) {
             let mut option_value = None;
@@ -43,9 +57,7 @@ pub fn init(
                 if let Some(found_option_value) = cheat_data
                     .options
                     .as_ref()
-                    .cloned()
-                    .unwrap_or_default()
-                    .get(option)
+                    .and_then(|options| options.get(option))
                 {
                     option_value = Some(found_option_value.to_string());
                 } else {
@@ -63,7 +75,7 @@ pub fn init(
             for code in cheat_data.data.iter() {
                 let mut result = code.clone();
                 if let Some(option_value) = option_value.as_ref() {
-                    result = re.replace_all(code, option_value).into_owned();
+                    result = PLACEHOLDERS.replace_all(code, option_value).into_owned();
                 }
                 let mut split = result.split_whitespace();
                 let first_part = u32::from_str_radix(split.next().unwrap(), 16).unwrap();
@@ -78,17 +90,14 @@ pub fn init(
                 };
             }
             if !decoded_cheat.is_empty() {
-                device.cheats.cheats.push(decoded_cheat);
+                decoded.push(decoded_cheat);
             }
         } else {
             eprintln!("Could not find cheat: {}", cheat_setting.0);
         }
     }
 
-    if !device.cheats.cheats.is_empty() {
-        device.cheats.enabled = true;
-        ui::video::onscreen_message("Cheats enabled", ui::video::MESSAGE_LENGTH_MESSAGE_SHORT);
-    }
+    decoded
 }
 
 fn write_byte(device: &mut device::Device, cheat_line: &DecodedCheat) {
@@ -209,5 +218,29 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
                 _ => panic!("Unknown cheat code type: {:X}", cheat_line.code_type),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_selection_does_not_parse_the_catalog() {
+        assert!(decode("test", &Default::default(), b"invalid JSON").is_empty());
+    }
+
+    #[test]
+    fn enabled_cheats_keep_options_and_code_order() {
+        let mut selections = rustc_hash::FxHashMap::default();
+        selections.insert("example".into(), Some("second".into()));
+        let codes = decode("test", &selections, br#"{"test":{"example":{"note":"","data":["80000004 00??","81000006 1234"],"options":{"second":"AB"}}}}"#);
+        assert_eq!((codes.len(), codes[0].len()), (1, 2));
+        let first = codes[0][0];
+        assert_eq!(
+            (first.code_type, first.address, first.data),
+            (0x80, 4, 0xAB)
+        );
+        assert_eq!(codes[0][1].data, 0x1234);
     }
 }

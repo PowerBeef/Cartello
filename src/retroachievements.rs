@@ -137,6 +137,25 @@ pub extern "C" fn rust_server_call(
     });
 }
 
+pub fn start(directory: &std::path::Path, eligible: bool) -> RAConfig {
+    let config = std::fs::read(directory.join("retroachievements.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<RAConfig>(&bytes).ok())
+        .unwrap_or_default();
+    if !eligible || !config.enabled || config.token.is_empty() {
+        return RAConfig::default();
+    }
+    // Keep developer builds in softcore mode.
+    init_client(false, config.challenge, config.leaderboard);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    login_token_user(config.username.clone(), config.token.clone(), tx);
+    if rx.blocking_recv().unwrap_or(false) {
+        config
+    } else {
+        RAConfig::default()
+    }
+}
+
 pub fn load_game(
     rom: &[u8],
     rom_size: usize,
@@ -236,20 +255,6 @@ pub fn get_hardcore() -> bool {
     unsafe { ra_get_hardcore() }
 }
 
-pub fn login_user(username: String, password: String, tx: tokio::sync::oneshot::Sender<bool>) {
-    unsafe {
-        let tx_ptr = Box::into_raw(Box::new(tx)) as *mut std::ffi::c_void;
-        let c_username = std::ffi::CString::new(username).unwrap();
-        let c_password = std::ffi::CString::new(password).unwrap();
-        ra_login_user(c_username.as_ptr(), c_password.as_ptr(), tx_ptr)
-    };
-}
-
-#[cfg(feature = "gui")]
-pub fn logout_user() {
-    unsafe { ra_logout_user() };
-}
-
 pub fn login_token_user(username: String, token: String, tx: tokio::sync::oneshot::Sender<bool>) {
     unsafe {
         let tx_ptr = Box::into_raw(Box::new(tx)) as *mut std::ffi::c_void;
@@ -257,21 +262,6 @@ pub fn login_token_user(username: String, token: String, tx: tokio::sync::onesho
         let c_token = std::ffi::CString::new(token).unwrap();
         ra_login_token_user(c_username.as_ptr(), c_token.as_ptr(), tx_ptr)
     };
-}
-
-#[cfg(feature = "gui")]
-pub fn get_username() -> Option<String> {
-    let c_username = unsafe { ra_get_username() };
-    if c_username.is_null() {
-        None
-    } else {
-        Some(
-            unsafe { std::ffi::CStr::from_ptr(c_username) }
-                .to_str()
-                .unwrap()
-                .to_string(),
-        )
-    }
 }
 
 pub fn state_size() -> usize {

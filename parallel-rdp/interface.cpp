@@ -1,5 +1,7 @@
 #include "interface.hpp"
+#ifdef CARTELLO_ACHIEVEMENTS
 #include "../retroachievements/retroachievements.h"
+#endif
 #include "rdp_device.hpp"
 #include "rdram_tracker.hpp"
 #include "spirv.hpp"
@@ -10,7 +12,6 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <cmath>
 #include <map>
-#ifdef __APPLE__
 #include <fstream>
 #include <mach-o/dyld.h>
 #include <filesystem>
@@ -19,14 +20,7 @@
 #include "apple_profile.hpp"
 #endif
 #include <unistd.h>
-#endif
 
-#ifdef _WIN32
-extern "C" {
-__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
-#endif
 
 using namespace Vulkan;
 
@@ -126,7 +120,6 @@ static SDL_WSIPlatform *wsi_platform;
 static WSI *wsi;
 static bool watching, graphics_ready, first_present, valid_scanout;
 static uint64_t rdram_waits;
-#ifdef __APPLE__
 static bool readback, diagnostics;
 static uint64_t field_index;
 // The Rust bridge rejects CARTELLO_TEST_DATA outside a marked temporary directory.
@@ -136,7 +129,6 @@ static bool test_failure(const char *stage) {
   const char *requested = diagnostics && getenv("CARTELLO_TEST_DATA") ? getenv("CARTELLO_TEST_FAULT") : nullptr;
   return requested && !strcmp(requested, stage);
 }
-#endif
 
 
 static RDP_DEVICE rdp_device;
@@ -290,19 +282,19 @@ static TTF_Font *message_font;
 static std::queue<Message> messages;
 
 static float message_font_size = 25.0;
-static float achievement_challenge_indicator_font_size = 12.0;
+static float overlay_font_size = 12.0;
 
-static TTF_Font *achievement_challenge_indicator_font;
+static TTF_Font *overlay_font;
+#ifdef CARTELLO_ACHIEVEMENTS
 static std::vector<const char *> achievement_challenge_indicators;
 static Vulkan::ImageHandle achievement_challenge_indicator_image;
 static Vulkan::ImageHandle achievement_progress_indicator_image;
 static std::map<uint32_t, std::string> leaderboard_trackers;
 static bool display_challenge_indicator;
+#endif
 
 static bool display_fps;
 static Vulkan::ImageHandle fps_image;
-
-static std::queue<JoystickEvent> joystick_events;
 
 typedef struct {
   float SourceSize[4];
@@ -314,12 +306,6 @@ static const unsigned cmd_len_lut[64] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1,  2,  2,  1, 1, 1, 1, 1, 1,
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1,  1,  1,  1, 1, 1, 1,
 };
-
-static void add_joystick_event(void *userdata) {
-  JoystickEvent *joystick_event = (JoystickEvent *)userdata;
-  joystick_events.push(*joystick_event);
-  delete joystick_event;
-}
 
 bool sdl_event_filter(void *userdata, SDL_Event *event) {
   if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
@@ -334,9 +320,9 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
       TTF_SetFontSize(message_font,
                       message_font_size * SDL_GetWindowDisplayScale(window));
     }
-    if (achievement_challenge_indicator_font) {
-      TTF_SetFontSize(achievement_challenge_indicator_font,
-                      achievement_challenge_indicator_font_size *
+    if (overlay_font) {
+      TTF_SetFontSize(overlay_font,
+                      overlay_font_size *
                           SDL_GetWindowDisplayScale(window));
     }
   } else if (event->type == SDL_EVENT_WINDOW_MINIMIZED) {
@@ -401,6 +387,7 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
       user_event.user.code = USER_EVENT_LOAD_STATE;
       SDL_PushEvent(&user_event);
       break;
+#ifdef CARTELLO_ACHIEVEMENTS
     case SDL_SCANCODE_F8:
       if (messages.empty())
         SDL_RunOnMainThread(ra_display_inprogress_achievements, nullptr, false);
@@ -413,6 +400,7 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
               .c_str(),
           MESSAGE_VERY_SHORT);
       break;
+#endif
     case SDL_SCANCODE_F12:
       callback.reset_game = true;
       break;
@@ -480,16 +468,6 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
     default:
       break;
     }
-  } else if (event->type == SDL_EVENT_JOYSTICK_ADDED) {
-    JoystickEvent *joystick_event = new JoystickEvent;
-    joystick_event->joystick_id = event->jdevice.which;
-    joystick_event->connected = true;
-    SDL_RunOnMainThread(add_joystick_event, joystick_event, false);
-  } else if (event->type == SDL_EVENT_JOYSTICK_REMOVED) {
-    JoystickEvent *joystick_event = new JoystickEvent;
-    joystick_event->joystick_id = event->jdevice.which;
-    joystick_event->connected = false;
-    SDL_RunOnMainThread(add_joystick_event, joystick_event, false);
   } else if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
     wsi->deinit_surface_and_swapchain();
   } else if (event->type == SDL_EVENT_RENDER_DEVICE_RESET) {
@@ -497,14 +475,6 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
   }
 
   return 0;
-}
-
-JoystickEvent get_joystick_event() {
-  if (joystick_events.empty())
-    return JoystickEvent{0, false};
-  JoystickEvent joystick_event = joystick_events.front();
-  joystick_events.pop();
-  return joystick_event;
 }
 
 void rdp_idle() { processor->idle(); }
@@ -588,7 +558,6 @@ static ImageHandle create_message_image(Vulkan::Device &device, int width,
   return handle;
 }
 
-#ifdef __APPLE__
 // The standalone renderer has no Granite filesystem. Use its public cache
 // API, which checks the device UUID and checksum before reusing the payload.
 static std::string pipeline_cache_path;
@@ -665,11 +634,16 @@ static void save_pipeline_cache(Vulkan::Device &device) {
   if (!file || std::rename(tmp.c_str(), path.c_str()) != 0)
     std::remove(tmp.c_str());
 }
-#endif
 
-#ifdef CARTELLO_KOSMICKRISP
 static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles &handles) {
   const bool mesa = gfx_info.expected_driver == VK_DRIVER_ID_MESA_KOSMICKRISP;
+#ifndef CARTELLO_INTERNAL_MOLTENVK
+  if (!mesa)
+    return false;
+#else
+  if (!mesa && gfx_info.expected_driver != VK_DRIVER_ID_MOLTENVK)
+    return false;
+#endif
   bool configure = mesa;
   ContextOptions options = {};
   options.lean_memory_mode = mesa;
@@ -697,7 +671,6 @@ static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles
   device->set_context(surface.get_context(), options);
   return surface.init_device(std::move(device)) && surface.init_surface_swapchain();
 }
-#endif
 
 static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *font,
               size_t font_size, uint32_t save_state_slot,
@@ -735,25 +708,18 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
     wsi->set_present_mode(PresentMode::UnlockedMaybeTear);
   }
   wsi->set_backbuffer_srgb(false);
-#ifdef __APPLE__
   diagnostics = gfx_info.expected_driver && SDL_GetHintBoolean("CARTELLO_DIAGNOSTICS", false);
   test_present_failure = test_failure("present");
   readback = diagnostics && SDL_GetHintBoolean("CARTELLO_READBACK", false);
   field_index = 0;
   if (readback)
     wsi->set_extra_usage_flags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-#endif
   Context::SystemHandles handles = {};
   auto get_proc = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
   if (!get_proc || !::Vulkan::Context::init_loader(get_proc))
     return "loader";
-#ifdef CARTELLO_KOSMICKRISP
   if (!init_apple_device(*wsi, handles))
-#else
-  if (!wsi->init_simple(1, handles))
-#endif
     return "surface";
-#ifdef __APPLE__
   auto &device = wsi->get_device();
   const auto &features = device.get_device_features();
   const auto &props = device.get_gpu_properties();
@@ -781,27 +747,23 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
   auto cache = open_pipeline_cache(device, cache_path);
   if (test_failure("processor"))
     return "processor";
-#endif
   if (!rdp_new_processor())
     return "processor";
 
   message_font =
       TTF_OpenFontIO(SDL_IOFromConstMem(font, font_size), true,
                      message_font_size * SDL_GetWindowDisplayScale(window));
-  achievement_challenge_indicator_font =
+  overlay_font =
       TTF_OpenFontIO(SDL_IOFromConstMem(font, font_size), true,
-                     achievement_challenge_indicator_font_size *
+                     overlay_font_size *
                          SDL_GetWindowDisplayScale(window));
-  if (!message_font || !achievement_challenge_indicator_font)
+  if (!message_font || !overlay_font)
     return "font";
-#ifdef __APPLE__
   if (test_failure("acquire"))
     return "acquire";
-#endif
   if (!wsi->begin_frame())
     return "acquire";
   graphics_ready = true;
-#ifdef __APPLE__
   if (gfx_info.expected_driver) {
     const auto &queues = device.get_queue_info();
     printf("CARTELLO_V1 GPU %u %u.%u.%u %s %s %s %s | %s | %s\n",
@@ -820,7 +782,6 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
     }
     fflush(stdout);
   }
-#endif
   callback.emu_running = true;
   callback.enable_speedlimiter = enable_speedlimiter;
   callback.paused = false;
@@ -829,11 +790,13 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
 
   messages = std::queue<Message>();
 
+#ifdef CARTELLO_ACHIEVEMENTS
   display_challenge_indicator = true;
   achievement_challenge_indicators.clear();
   leaderboard_trackers.clear();
   achievement_challenge_indicator_image = Vulkan::ImageHandle();
   achievement_progress_indicator_image = Vulkan::ImageHandle();
+#endif
   fps_image = Vulkan::ImageHandle();
   display_fps = false;
   return nullptr;
@@ -863,30 +826,30 @@ void rdp_close() {
   g_hidden_rdram = nullptr;
 
   messages = std::queue<Message>();
+#ifdef CARTELLO_ACHIEVEMENTS
   achievement_challenge_indicator_image = Vulkan::ImageHandle();
   achievement_progress_indicator_image = Vulkan::ImageHandle();
+#endif
   fps_image = Vulkan::ImageHandle();
 
   if (message_font) {
     TTF_CloseFont(message_font);
     message_font = nullptr;
   }
-  if (achievement_challenge_indicator_font) {
-    TTF_CloseFont(achievement_challenge_indicator_font);
-    achievement_challenge_indicator_font = nullptr;
+  if (overlay_font) {
+    TTF_CloseFont(overlay_font);
+    overlay_font = nullptr;
   }
   if (processor) {
     delete processor;
     processor = nullptr;
   }
   if (wsi) {
-#ifdef __APPLE__
     if (graphics_ready && !pipeline_cache_path.empty()) {
       try { save_pipeline_cache(wsi->get_device()); }
       catch (...) { LOGW("Skipping pipeline cache write.\n"); }
     }
     pipeline_cache_path.clear();
-#endif
     delete wsi;
     wsi = nullptr;
   }
@@ -944,6 +907,7 @@ static void calculate_viewport(float *x, float *y, float *width, float *height,
   }
 }
 
+#ifdef CARTELLO_ACHIEVEMENTS
 static void draw_indicator(CommandBufferHandle cmd,
                            Vulkan::ImageHandle indicator_image, VkViewport vp) {
   cmd->set_texture(0, 0, indicator_image->get_view(),
@@ -957,6 +921,7 @@ static void draw_indicator(CommandBufferHandle cmd,
   cmd->draw(3);
 }
 
+#endif
 static void draw_fps(CommandBufferHandle cmd, VkViewport vp) {
   cmd->set_texture(0, 0, fps_image->get_view(),
                    Vulkan::StockSampler::NearestClamp);
@@ -1079,11 +1044,13 @@ static void render_frame(Vulkan::Device &device) {
       cmd->set_viewport(vp);
 
       cmd->draw(3);
+#ifdef CARTELLO_ACHIEVEMENTS
     } else if (achievement_progress_indicator_image) {
       draw_indicator(cmd, achievement_progress_indicator_image, vp);
     } else if (achievement_challenge_indicator_image &&
                display_challenge_indicator) {
       draw_indicator(cmd, achievement_challenge_indicator_image, vp);
+#endif
     }
 
     if (messages.empty() && display_fps && fps_image) {
@@ -1092,7 +1059,6 @@ static void render_frame(Vulkan::Device &device) {
 
     cmd->end_render_pass();
   }
-#ifdef __APPLE__
 #ifdef CARTELLO_PROFILE
   const auto period = AppleProfile::readback_period;
 #else
@@ -1102,7 +1068,6 @@ static void render_frame(Vulkan::Device &device) {
     AppleReadback::submit(device, cmd, *image, field_index);
     return;
   }
-#endif
   device.submit(cmd);
 }
 
@@ -1125,48 +1090,33 @@ bool rdp_update_screen() {
   if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
     return true;
   }
-#ifdef __ANDROID__
-  SDL_PropertiesID props = SDL_GetWindowProperties(window);
-  void *android_pointer = SDL_GetPointerProperty(
-      props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
-  if (android_pointer && wsi_platform->is_surface_valid()) {
-#endif
 #ifdef CARTELLO_PROFILE
-    const auto start = SDL_GetTicksNS();
+  const auto start = SDL_GetTicksNS();
 #endif
-    bool success = wsi->end_frame() && wsi->begin_frame();
+  bool success = wsi->end_frame() && wsi->begin_frame();
 #ifdef CARTELLO_PROFILE
-    AppleProfile::present_ns += SDL_GetTicksNS() - start;
+  AppleProfile::present_ns += SDL_GetTicksNS() - start;
 #endif
-#ifdef __APPLE__
-    if (test_present_failure && first_present)
-      success = false;
-#endif
-    if (!success) {
-      graphics_ready = callback.emu_running = false;
-      return false;
-    }
-#ifdef __APPLE__
-    if (diagnostics) {
-#ifdef CARTELLO_PROFILE
-      AppleProfile::sample(wsi->get_device(), field_index, rdram_waits);
-#endif
-      printf("CARTELLO_V1 FIELD %llu %llu %d\n", (unsigned long long)field_index++,
-             (unsigned long long)SDL_GetTicksNS(), valid_scanout);
-      fflush(stdout);
-    }
-#endif
-    if (gfx_info.expected_driver && valid_scanout && !first_present &&
-        wsi->get_last_submitted_present_id()) {
-      first_present = true;
-      puts("CARTELLO_V1 PRESENT");
-      fflush(stdout);
-    }
-#ifdef __ANDROID__
-  } else {
-    SDL_PumpEvents();
+  if (test_present_failure && first_present)
+    success = false;
+  if (!success) {
+    graphics_ready = callback.emu_running = false;
+    return false;
   }
+  if (diagnostics) {
+#ifdef CARTELLO_PROFILE
+    AppleProfile::sample(wsi->get_device(), field_index, rdram_waits);
 #endif
+    printf("CARTELLO_V1 FIELD %llu %llu %d\n", (unsigned long long)field_index++,
+           (unsigned long long)SDL_GetTicksNS(), valid_scanout);
+    fflush(stdout);
+  }
+  if (gfx_info.expected_driver && valid_scanout && !first_present &&
+      wsi->get_last_submitted_present_id()) {
+    first_present = true;
+    puts("CARTELLO_V1 PRESENT");
+    fflush(stdout);
+  }
   return true;
 }
 
@@ -1564,7 +1514,7 @@ static void rdp_set_fps_callback(void *userdata) {
     return;
   }
   fps_image = create_message_image(
-      wsi->get_device(), 0, achievement_challenge_indicator_font,
+      wsi->get_device(), 0, overlay_font,
       std::format("FPS: {} VI/S: {}", data->fps, data->vis).c_str());
   delete data;
 }
@@ -1578,6 +1528,7 @@ void rdp_set_fps(uint32_t fps, uint32_t vis) {
   }
 }
 
+#ifdef CARTELLO_ACHIEVEMENTS
 static void update_challenge_indicator() {
   std::string message;
   for (const auto &leaderboard_tracker : leaderboard_trackers) {
@@ -1600,7 +1551,7 @@ static void update_challenge_indicator() {
     achievement_challenge_indicator_image = Vulkan::ImageHandle();
   } else {
     achievement_challenge_indicator_image = create_message_image(
-        wsi->get_device(), 0, achievement_challenge_indicator_font,
+        wsi->get_device(), 0, overlay_font,
         message.c_str());
   }
 }
@@ -1638,3 +1589,4 @@ void leaderboard_tracker_remove(uint32_t id) {
   leaderboard_trackers.erase(id);
   update_challenge_indicator();
 }
+#endif

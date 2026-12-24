@@ -1,4 +1,4 @@
-use crate::{cheats, device, netplay, retroachievements, savestates, ui};
+use crate::{cheats, device, savestates, ui};
 
 const VI_STATUS_REG: usize = 0;
 const VI_ORIGIN_REG: usize = 1;
@@ -169,7 +169,7 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
         VI_V_INTR_REG if changed & VI_V_MASK != 0 => {
             reprogram_vertical_interrupt(device, now);
         }
-        VI_ORIGIN_REG if changed != 0 && !netplay::in_rollback(device.netplay.as_ref()) => {
+        VI_ORIGIN_REG if changed != 0 && !device.in_rollback() => {
             device.ui.video.frames += 1;
         }
         _ => {}
@@ -178,7 +178,7 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
 }
 
 pub fn update_screen(device: &mut device::Device) {
-    let in_rollback = netplay::in_rollback(device.netplay.as_ref());
+    let in_rollback = device.in_rollback();
     if !in_rollback {
         // Weave serrated output in the renderer even if the guest counter is progressive.
         ui::video::set_register(VI_CURRENT_REG as u32, device.vi.scanout_field as u32);
@@ -213,14 +213,17 @@ pub fn update_screen(device: &mut device::Device) {
     }
 
     // Loading restores CPU state, so don't let a pending load undo a stop.
-    if device.cpu.running && device.netplay.is_none() && device.bk2_playback.is_none() {
+    if device.cpu.running && !device.online() && device.bk2_playback.is_none() {
         savestates::process_savestates(device);
     }
 
+    #[cfg(feature = "netplay")]
     if device.netplay.is_some() {
-        device.netplay.as_mut().unwrap().inputs = netplay::process_requests(device);
-    } else if paused {
-        if retroachievements::get_hardcore() {
+        device.netplay.as_mut().unwrap().inputs = crate::netplay::process_requests(device);
+        return;
+    }
+    if paused {
+        if crate::hardcore_enabled() {
             ui::video::onscreen_message(
                 "Cannot pause in RA hardcore mode",
                 ui::video::MESSAGE_LENGTH_MESSAGE_SHORT,
@@ -245,7 +248,8 @@ pub fn field_event(device: &mut device::Device) {
         if device.cheats.enabled {
             cheats::execute_cheats(device);
         }
-        retroachievements::do_frame();
+        #[cfg(feature = "achievements")]
+        crate::retroachievements::do_frame();
     }
 
     schedule_field(device, start);
@@ -282,9 +286,12 @@ fn reset_pace_deadline(device: &mut device::Device) {
 fn speed_limiter(device: &mut device::Device) {
     let seconds = frame_time(device);
     let mut speed_limiter_toggled = false;
-    let mut interval =
+    let interval =
         std::time::Duration::from_secs_f64(seconds * device.ui.speed_limiter.limit_freq as f64);
 
+    #[cfg(feature = "netplay")]
+    let mut interval = interval;
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &device.netplay {
         let ahead = netplay.session.frames_ahead();
         if ahead > 0 {

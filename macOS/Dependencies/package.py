@@ -1,6 +1,7 @@
 """Stage only checked runtime files and audit the final arm64 Mach-O closure."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -29,8 +30,12 @@ def core_record(contents, variant):
     root = HERE.parents[1]
     inputs = [root / p for p in ("Cargo.toml", "Cargo.lock", "build.rs", "macOS/Player/Core.h",
                                  "macOS/Dependencies/shaders.py", "macOS/build.sh",
-                                 "data/ui/RobotoMono-Regular.ttf")]
-    for folder in ("src", "parallel-rdp", "retroachievements"):
+                                 ".cargo/config.toml", "data/cheats.json", "data/ui/RobotoMono-Regular.ttf")]
+    services = variant == "internal" and os.getenv("CARTELLO_DEV_SERVICES") == "1"
+    folders = ["src", "parallel-rdp"]
+    if services:
+        folders.append("retroachievements")
+    for folder in folders:
         inputs.extend(p for p in (root / folder).rglob("*")
                       if p.suffix in {".c", ".h", ".cpp", ".hpp", ".rs", ".inl"} and p.is_file())
     digest = hashlib.sha256()
@@ -38,7 +43,7 @@ def core_record(contents, variant):
         digest.update(str(path.relative_to(root)).encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     binary = contents / "Frameworks/libcartello.dylib"
-    return dict(variant=variant, source=digest.hexdigest(),
+    return dict(variant=variant, services=services, source=digest.hexdigest(),
                 binary=hashlib.sha256(binary.read_bytes()).hexdigest())
 
 
@@ -73,8 +78,10 @@ def audit(contents, variant):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == identifier, "Wrong app identifier")
     require(("CFBundleDocumentTypes" in info) == (variant == "user"), "Wrong file associations")
-    require(json.loads((contents / "Resources/core.json").read_text())["variant"] == variant,
-            "Wrong core variant")
+    record = json.loads((contents / "Resources/core.json").read_text())
+    require(record["variant"] == variant, "Wrong core variant")
+    require(not record["services"] or variant == "internal",
+            "Developer services require the internal comparison build")
     require({p.name for p in frameworks.iterdir()} == names, "Unexpected framework inventory")
     # SDL itself embeds generic MoltenVK search paths. The per-driver cache
     # names identify the drivers actually compiled into our Rust allowlist.
@@ -82,6 +89,11 @@ def audit(contents, variant):
     require(b"kosmickrisp-pipelines.bin" in core and
             (b"moltenvk-pipelines.bin" in core) == (variant != "user"),
             "Core driver selection does not match the build variant")
+    if not record["services"]:
+        # These paths belong exclusively to the optional clients. Check the
+        # linked core as well as the feature stamp before packaging.
+        for marker in (b"retroachievements.json", b"ice_config.json", b"CARTELLO_USB_BIND"):
+            require(marker not in core, "Developer service found in offline core")
     if variant == "user":
         for name in ("Cartello", "CartelloPlayer"):
             require(b"moltenvk" not in (contents / "MacOS" / name).read_bytes().lower(),

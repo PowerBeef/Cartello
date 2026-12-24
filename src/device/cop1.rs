@@ -294,24 +294,6 @@ pub fn set_host_flush_mode(device: &device::Device) {
     let fcr31 = device.cpu.cop1.fcr31;
     let flush = !((fcr31 & 2) != 0 && (fcr31 & FCR31_FS_BIT) != 0);
 
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        // MXCSR: FTZ (bit 15) flushes denormal results, DAZ (bit 6) flushes denormal
-        // inputs. Set both so behaviour matches aarch64's FPCR.FZ.
-        const MXCSR_FTZ_DAZ: u32 = (1 << 15) | (1 << 6);
-        let mut mxcsr: u32 = 0;
-        std::arch::asm!("stmxcsr [{}]", in(reg) &mut mxcsr, options(nostack, preserves_flags));
-        let new = if flush {
-            mxcsr | MXCSR_FTZ_DAZ
-        } else {
-            mxcsr & !MXCSR_FTZ_DAZ
-        };
-        if new != mxcsr {
-            std::arch::asm!("ldmxcsr [{}]", in(reg) &new, options(nostack, preserves_flags, readonly));
-        }
-    }
-
-    #[cfg(target_arch = "aarch64")]
     unsafe {
         // FPCR.FZ (bit 24) flushes both denormal inputs and results
         const FPCR_FZ: u64 = 1 << 24;

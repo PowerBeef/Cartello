@@ -1,15 +1,7 @@
-#[cfg(target_arch = "aarch64")]
-use device::__m128i;
-#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
-include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
-#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
-include!("../compat/aarch64.rs");
 use crate::device;
 use crate::device::rsp_su_instructions::{get_vpr16, modify_vpr16};
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+use device::__m128i;
 use device::neon::*;
-#[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
 
 fn vt(opcode: u32) -> u32 {
     (opcode >> 16) & 0x1F

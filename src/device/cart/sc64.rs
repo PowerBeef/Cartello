@@ -221,24 +221,30 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
                         device.cart.sc64.regs[SC64_DATA0_REG] = 0;
                     }
                     'u' => {
-                        // used to notify the game that there is data to read.
-                        // Status reads don't consume the packet, only 'm' does.
-                        // Packets from the PC arrive with some USB latency in between, so don't make
-                        // the next one visible right away (games may rely on this, NetLib examples do)
-                        let count = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
-                        if device.cart.sc64.usb_read_size == 0
-                            && (count >= device.cart.sc64.usb_next_read
-                                || device.cart.sc64.usb_next_read - count > USB_PACKET_DELAY)
-                            && let Some(cart_rx) = device.ui.usb.cart_rx.as_mut()
-                            && let Ok(data) = cart_rx.try_recv()
+                        #[cfg(feature = "dev-usb")]
                         {
-                            device.cart.sc64.usb_read_type = data.data_type & 0xFF;
-                            device.cart.sc64.usb_read_size = data.data_size & 0xFFFFFF;
-                            device.cart.sc64.usb_buffer = data.data; // store the data to be read
+                            // used to notify the game that there is data to read.
+                            // Status reads don't consume the packet, only 'm' does.
+                            // Packets from the PC arrive with some USB latency in between, so don't make
+                            // the next one visible right away (games may rely on this, NetLib examples do)
+                            let count = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+                            if device.cart.sc64.usb_read_size == 0
+                                && (count >= device.cart.sc64.usb_next_read
+                                    || device.cart.sc64.usb_next_read - count > USB_PACKET_DELAY)
+                                && let Some(cart_rx) = device.ui.usb.cart_rx.as_mut()
+                                && let Ok(data) = cart_rx.try_recv()
+                            {
+                                device.cart.sc64.usb_read_type = data.data_type & 0xFF;
+                                device.cart.sc64.usb_read_size = data.data_size & 0xFFFFFF;
+                                device.cart.sc64.usb_buffer = data.data; // store the data to be read
+                            }
                         }
                         device.cart.sc64.regs[SC64_DATA0_REG] = device.cart.sc64.usb_read_type; // read_status/type
                         device.cart.sc64.regs[SC64_DATA1_REG] = device.cart.sc64.usb_read_size; // length
                     }
+                    #[cfg(not(feature = "dev-usb"))]
+                    'M' => {}
+                    #[cfg(feature = "dev-usb")]
                     'M' => {
                         // Send data from from flashcart to USB
                         let address = device.cart.sc64.regs[SC64_DATA0_REG] as u64 & 0x1FFFFFFF;

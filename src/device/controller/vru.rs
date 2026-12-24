@@ -1,6 +1,4 @@
 use crate::device;
-#[cfg(all(feature = "gui", not(target_os = "android")))]
-use crate::ui;
 use device::pif::write_reply;
 use device::pif::{JoybusAction, JoybusError};
 
@@ -178,10 +176,6 @@ pub fn process(
             write_reply(rx, &[0]);
         }
         JCMD_VRU_READ => {
-            #[cfg(all(feature = "gui", not(target_os = "android")))]
-            let index =
-                ui::vru::prompt_for_match(&device.vru.words, device::vi::frame_time(device));
-            #[cfg(any(not(feature = "gui"), target_os = "android"))]
             let index = 0x7FFF;
             let num_results = if index == 0x7FFF { 0 } else { 1 };
             let data: [u16; 18] = [

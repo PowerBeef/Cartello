@@ -42,11 +42,13 @@ impl ggrs::NonBlockingSocket<matchbox_socket::PeerId> for MatchboxChannel {
     }
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct NetplayConfig {
     pub server_addr: String,
     pub player_number: usize,
     pub number_of_players: usize,
     pub input_delay: usize,
+    #[serde(skip)]
     pub ice_config_path: std::path::PathBuf,
 }
 

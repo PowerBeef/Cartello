@@ -49,6 +49,7 @@ def archive():
         audit(moved / "Contents", "user")
         binary_paths = sorted(p for sub in ("MacOS", "Frameworks") for p in (contents / sub).iterdir())
         details = dict(revision=read("git", "-C", ROOT, "rev-parse", "HEAD").strip(),
+                       local_changes=bool(read("git", "-C", ROOT, "status", "--porcelain")),
                        sdk=read("xcrun", "--show-sdk-version").strip(), xcode=read("xcodebuild", "-version").strip(),
                        rust=read("rustc", "--version").strip(), cargo_lock=fingerprint(ROOT / "Cargo.lock"),
                        core=record, binaries={p.name: fingerprint(p) for p in binary_paths},

@@ -1,6 +1,4 @@
-use crate::device;
-use crate::retroachievements;
-use crate::ui;
+use crate::{device, ui};
 use std::ops::{Deref, DerefMut};
 
 //const RDRAM_CONFIG_REG: usize = 0;
@@ -264,7 +262,8 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
 pub fn init(device: &mut device::Device) -> std::io::Result<()> {
     device.rdram.mem = Memory::zeroed(device.rdram.size as usize)?;
 
-    retroachievements::set_rdram(device.rdram.mem.as_ptr(), device.rdram.size as usize);
+    #[cfg(feature = "achievements")]
+    crate::retroachievements::set_rdram(device.rdram.mem.as_ptr(), device.rdram.size as usize);
 
     // hack, skip RDRAM initialization
     device

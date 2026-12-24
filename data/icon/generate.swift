@@ -1,4 +1,4 @@
-// Cartello's cartridge mark. Run generate.sh on macOS to refresh all platforms.
+// Cartello's cartridge mark. Run generate.sh on macOS to refresh the app and README.
 import AppKit
 
 func color(_ rgb: Int) -> CGColor {
@@ -8,7 +8,7 @@ func color(_ rgb: Int) -> CGColor {
     blue: CGFloat(rgb & 255) / 255, alpha: 1)
 }
 
-func icon(_ size: Int, adaptive: Bool = false) -> Data {
+func icon(_ size: Int) -> Data {
   let space = CGColorSpace(name: CGColorSpace.sRGB)!
   let ctx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -40,13 +40,8 @@ func icon(_ size: Int, adaptive: Bool = false) -> Data {
     ctx.restoreGState()
   }
 
-  if adaptive {
-    ctx.translateBy(x: 112, y: 112)
-    ctx.scaleBy(x: 800 / 1024, y: 800 / 1024)
-  } else {
-    paint(rect(54, 54, 916, 916, 212), 0x506184, 0x172542, 0x080D1C)
-    paint(rect(60, 60, 904, 900, 206), 0x253A5E, 0x101A34, 0x070E20)
-  }
+  paint(rect(54, 54, 916, 916, 212), 0x506184, 0x172542, 0x080D1C)
+  paint(rect(60, 60, 904, 900, 206), 0x253A5E, 0x101A34, 0x070E20)
   // Recessed connector and gold contacts.
   paint(rect(278, 671, 468, 145, 38), 0x092C3A, 0x466575)
   paint(rect(301, 693, 422, 104, 18), 0x0B172A)
@@ -94,19 +89,5 @@ func icon(_ size: Int, adaptive: Bool = false) -> Data {
   return NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
 }
 
-for size in [128, 256, 512, 1024] {
-  let name = size == 1024 ? "cartello.png" : "cartello_\(size)x\(size).png"
-  try icon(size).write(to: URL(filePath: name))
-}
-// A 256px PNG in an ICO container.
-let png = icon(256)
-var ico = Data([0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0])
-for n in [png.count, 22] {
-  withUnsafeBytes(of: UInt32(n).littleEndian) { ico.append(contentsOf: $0) }
-}
-try (ico + png).write(to: URL(filePath: "icon.ico"))
-let res = "../../android-project/app/src/main/res"
-for (density, size) in ["mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432] {
-  try icon(size, adaptive: true).write(
-    to: URL(filePath: "\(res)/mipmap-\(density)/ic_launcher_foreground.png"))
-}
+try icon(1024).write(to: URL(filePath: "cartello.png"))
+try icon(256).write(to: URL(filePath: "cartello_256x256.png"))

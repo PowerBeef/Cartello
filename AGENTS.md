@@ -4,7 +4,7 @@ Cartello is an independent Nintendo 64 emulator. The canonical repository is [Po
 
 ## Native Mac app
 
-- Target Apple silicon and macOS 27+. Use `./macOS/build.sh` for the SwiftUI app. A plain Cargo build produces the portable frontend.
+- Target Apple silicon and macOS 27+. Use `./macOS/build.sh` for the SwiftUI app. Cargo builds the arm64 library only. SwiftUI is the sole frontend. Keep optional services out of public builds.
 - Keep KosmicKrisp as the sole public graphics driver. The public player rejects MoltenVK requests and reports startup errors without changing drivers. The comparison and profiling builds use `CARTELLO_INTERNAL` in Swift and the `internal-moltenvk` Cargo feature.
 - Keep the library and the game player in separate processes. The player owns the SDL window and polls GameController. Match changes to `macOS/Player/Core.h` with `src/ui/apple.rs`. Coordinate changes to `CARTELLO_V1` messages and `CARTELLO_READY` across producers, the Swift parser and the Python tools.
 - Use a full build after Rust, C++, bridge, dependency or build-script changes. Use `./macOS/build.sh swift` only with a matching existing public bundle. The internal equivalent is `./macOS/build.sh internal swift`.
@@ -12,11 +12,11 @@ Cartello is an independent Nintendo 64 emulator. The canonical repository is [Po
 
 ## Data and dependencies
 
-- Preserve the one-time migration from Gopher64 Metal and the original data. Changes to settings, controller bit mappings or save formats can affect existing libraries and states.
+- Preserve the one-time migration from Gopher64 Metal and the original data. Keep legacy settings read-only. Preserve controller bit mappings, the serialized device layout and all four state members, including opaque `ra_state` when offline. Drain pending writes before closing the player.
 - Use the supplied synthetic fixtures and disposable test directories for routine graphics checks. Keep local cartridges, saves, credentials, traces and build products out of commits, CI and reports. Gameplay runs and endurance benchmarks are separate from compilation and documentation work.
-- Keep the two submodules pinned. ParaLLEl-RDP and libadrenotools are vendored snapshots. Preserve their notices and update [THIRD_PARTY.md](THIRD_PARTY.md) when revisions change.
+- Keep the two submodules pinned. ParaLLEl-RDP is a vendored snapshot. Preserve its notices and update [THIRD_PARTY.md](THIRD_PARTY.md) when revisions change.
 - Keep the graphics lock, preparation recipe, manifest validation and package checks consistent. If the recipe or lock changes, rebuild the runtime with `python3 macOS/Dependencies/prepare.py` before building the app.
 
 ## Verification
 
-Choose checks that exercise the affected area. Distinguish compilation, bundle verification, synthetic rendering, gameplay and measured performance in reports. For documentation work, check links and command examples against the checkout. Before committing, review the staged paths and run `git diff --cached --check`.
+Choose checks that exercise the affected area. For save changes, use [the cross-version fixture](macOS/Tests/save_compatibility.py) with a prior app kept outside the build output. Distinguish compilation, bundle verification, synthetic rendering, gameplay and measured performance in reports. For documentation work, check links and command examples against the checkout. Before committing, review the staged paths and run `git diff --cached --check`.

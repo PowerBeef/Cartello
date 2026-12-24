@@ -16,7 +16,7 @@ The public app bundles its graphics libraries. ParaLLEl-RDP runs through **Mesa 
 
 ## Build on Mac
 
-Start with the [toolchain checklist](macOS/README.md#build). Use a recursive Git clone so you get the two pinned submodules and the version history used by the build. The first build downloads graphics dependencies and compiles Mesa.
+Start with the [toolchain checklist](macOS/README.md#build). A recursive clone initializes the ARM compatibility library and the optional achievements client. The first build downloads graphics dependencies and compiles Mesa.
 
 ```sh
 git clone --recurse-submodules https://github.com/PowerBeef/Cartello.git
@@ -27,18 +27,11 @@ open target/Cartello.app
 
 If you have an existing checkout, follow the [update instructions](CONTRIBUTING.md#update-an-existing-checkout). The [Mac build guide](macOS/README.md#build) explains the public, comparison and profiling builds, Swift-only rebuilds, and [ZIP packaging](macOS/README.md#package-the-public-app).
 
-## Portable frontend
+## Supported configuration
 
-The Rust and Slint frontend includes netplay, cheat editing, Transfer Pak setup and RetroAchievements configuration. On Linux, install the [SDL build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies), Rust, Clang, LLVM and CMake. From the repository root, run the following commands with your own game path.
+SwiftUI is the only frontend. The app uses GameController and Core Haptics for gamepads, with SDL handling the player window, keyboard, audio and overlays. Cargo builds the native library. Use `./macOS/build.sh` to produce the complete app.
 
-```sh
-cargo build --locked --release
-./target/release/cartello /path/to/game.z64
-```
-
-A file named `portable.txt` beside the portable executable keeps game data in a local `portable_data` directory. The Android project uses `ANDROID_HOME` for the SDK and the application ID `io.github.powerbeef.cartello`.
-
-The portable frontend checks [Cartello releases](https://github.com/PowerBeef/Cartello/releases) for updates. Multiplayer requires a compatible lobby configured with `CARTELLO_NETPLAY_SERVER_URL`. The existing `NETPLAY_SERVER_URL` override also works. The lobby operator can receive network and session details. Discord Rich Presence requires `CARTELLO_DISCORD_APP_ID`. Optional RetroAchievements integration uses the [RetroAchievements service](https://retroachievements.org/terms).
+The public player runs locally. Netplay, RetroAchievements, Discord presence and the development USB bridge are excluded from it. [Developer services](macOS/README.md#optional-developer-services) are available in a separate internal build. The player still reads legacy cheat selections and Transfer Pak paths. The SwiftUI library has no editor for these settings.
 
 ## Project history and license
 

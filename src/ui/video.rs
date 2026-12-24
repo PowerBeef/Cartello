@@ -1,7 +1,12 @@
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
-include!(concat!(env!("OUT_DIR"), "/parallel_bindings.rs"));
-use crate::{device, netplay, retroachievements, ui};
+// The generated enum also includes messages reserved for the optional netplay client.
+#[allow(dead_code)]
+mod bindings {
+    include!(concat!(env!("OUT_DIR"), "/parallel_bindings.rs"));
+}
+use crate::{device, ui};
+pub use bindings::*;
 
 const PAL_WIDESCREEN_WIDTH: i32 = 512;
 const PAL_STANDARD_WIDTH: i32 = 384;
@@ -31,10 +36,7 @@ fn build_gfx_info(device: &mut device::Device, netplay: bool) -> GFX_INFO {
         upscale: device.ui.config.video.upscale,
         ssaa: device.ui.config.video.ssaa,
         crt: device.ui.config.video.crt,
-        #[cfg(target_os = "macos")]
         expected_driver: device.ui.apple.map_or(0, |a| a.driver),
-        #[cfg(not(target_os = "macos"))]
-        expected_driver: 0,
     }
 }
 
@@ -76,7 +78,6 @@ fn sdl_failure(stage: &str) -> std::io::Error {
     failure(stage)
 }
 
-#[cfg(target_os = "macos")]
 fn load_driver(driver: u32) -> std::io::Result<()> {
     let (library, _) = ui::apple::driver_files(driver).ok_or_else(|| failure("driver"))?;
     let path = std::env::current_exe().map_err(|_| failure("driver"))?;
@@ -101,10 +102,8 @@ pub fn init(device: &mut device::Device, netplay: bool) -> std::io::Result<()> {
     if !ui::try_ttf_init() {
         return Err(sdl_failure("font"));
     }
-    #[cfg(target_os = "macos")]
-    if let Some(session) = device.ui.apple {
-        load_driver(session.driver)?;
-    }
+    let session = device.ui.apple.ok_or_else(|| failure("driver"))?;
+    load_driver(session.driver)?;
     if let Err(error) = create_window(device, netplay) {
         destroy_window(&device.ui);
         return Err(error);
@@ -113,58 +112,18 @@ pub fn init(device: &mut device::Device, netplay: bool) -> std::io::Result<()> {
 }
 
 fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    let native = device.ui.apple.is_some();
-    #[cfg(not(target_os = "macos"))]
-    let native = false;
-    if !native {
-        unsafe {
-            std::env::set_var("PARALLEL_RDP_SINGLE_THREADED_COMMAND", "1");
-        }
-    }
-
-    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-    {
-        if ui::android::is_adreno_gpu() {
-            println!("Adreno GPU detected");
-            unsafe {
-                let path = sdl3_sys::system::SDL_GetAndroidInternalStoragePath();
-                if !path.is_null() {
-                    std::env::set_var(
-                        "CARTELLO_INTERNAL_DATA_PATH",
-                        std::ffi::CStr::from_ptr(path).to_str().unwrap(),
-                    );
-                }
-
-                let adrenotools = c"libadrenotools.so";
-                sdl3_sys::vulkan::SDL_Vulkan_LoadLibrary(adrenotools.as_ptr());
-            }
-        }
-    }
-
     let window_title = std::ffi::CString::new("Cartello").unwrap();
 
     let mut flags = sdl3_sys::video::SDL_WINDOW_VULKAN
         | sdl3_sys::video::SDL_WINDOW_RESIZABLE
-        | sdl3_sys::video::SDL_WINDOW_INPUT_FOCUS;
-
-    #[cfg(target_os = "macos")]
-    if device.ui.apple.is_some() {
-        flags |= sdl3_sys::video::SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    }
+        | sdl3_sys::video::SDL_WINDOW_INPUT_FOCUS
+        | sdl3_sys::video::SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if device.ui.video.fullscreen {
         flags |= sdl3_sys::video::SDL_WINDOW_FULLSCREEN;
     }
 
-    let scale = if device.ui.config.video.upscale > 1 && !device.ui.config.video.ssaa {
-        device.ui.config.video.upscale as i32
-    } else {
-        2
-    };
-
-    // Internal rendering resolution is independent of Cocoa window points.
-    #[cfg(target_os = "macos")]
-    let scale = if device.ui.apple.is_some() { 2 } else { scale };
+    // Cocoa points are independent of the internal rendering resolution.
+    let scale = 2;
     let (window_width, window_height) = if device.cart.pal {
         (
             if device.ui.video.widescreen {
@@ -199,15 +158,11 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
     }
 
     let gfx_info = build_gfx_info(device, netplay);
-    #[cfg(target_os = "macos")]
     let cache_path = device.ui.apple.and_then(|session| {
         let (_, name) = ui::apple::driver_files(session.driver)?;
         let path = device.ui.dirs.cache_dir.join(name);
         std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()
     });
-    #[cfg(not(target_os = "macos"))]
-    let cache_path: Option<std::ffi::CString> = None;
-
     unsafe {
         let font_bytes = include_bytes!("../../data/ui/RobotoMono-Regular.ttf");
         let error = rdp_init(
@@ -229,9 +184,7 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
     }
 
     device.ui.video.sample_start = Some(std::time::Instant::now());
-    if native {
-        println!("CARTELLO_V1 INITIALIZED");
-    }
+    println!("CARTELLO_V1 INITIALIZED");
     Ok(())
 }
 
@@ -261,7 +214,6 @@ fn destroy_window(ui: &ui::Ui) {
         if !ui.video.window.is_null() {
             sdl3_sys::video::SDL_DestroyWindow(ui.video.window);
         }
-        #[cfg(target_os = "macos")]
         if ui.apple.is_some() {
             sdl3_sys::vulkan::SDL_Vulkan_UnloadLibrary();
         }
@@ -289,7 +241,7 @@ pub fn idle() {
 }
 
 pub fn load_state(device: &mut device::Device, rdp_state: *const u8, rdp_state_len: usize) {
-    let gfx_info = build_gfx_info(device, device.netplay.is_some());
+    let gfx_info = build_gfx_info(device, device.online());
     unsafe {
         rdp_load_state(gfx_info, rdp_state, rdp_state_len);
         for (reg, item) in device.vi.regs.iter().enumerate() {
@@ -305,8 +257,8 @@ pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
         std::thread::sleep(std::time::Duration::from_secs_f64(frame_time));
         unsafe { sdl3_sys::events::SDL_PumpEvents() };
         ui::input::get(ui, 0); // to gather hotkey input
-        retroachievements::do_idle();
-        #[cfg(target_os = "macos")]
+        #[cfg(feature = "achievements")]
+        crate::retroachievements::do_idle();
         if let Some(apple) = ui.apple {
             apple.dispatch_command();
         }
@@ -322,14 +274,13 @@ pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
 }
 
 pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
-    #[cfg(target_os = "macos")]
     if let Some(apple) = device.ui.apple {
         apple.dispatch_command();
     }
     let mut speed_limiter_toggled = false;
     let callback = unsafe { rdp_check_callback() };
     device.cpu.running = callback.emu_running;
-    if device.netplay.is_none() && device.bk2_playback.is_none() {
+    if !device.online() && device.bk2_playback.is_none() {
         if callback.save_state {
             device.ui.savestate.save_state = true;
         } else if callback.load_state {
@@ -350,7 +301,7 @@ pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
             );
         }
     }
-    if device.netplay.is_none() && device.ui.speed_limiter.enabled != callback.enable_speedlimiter {
+    if !device.online() && device.ui.speed_limiter.enabled != callback.enable_speedlimiter {
         speed_limiter_toggled = true;
         device.ui.speed_limiter.enabled = callback.enable_speedlimiter;
     }
@@ -374,11 +325,12 @@ pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
         ui::audio::raise_audio_volume(&mut device.ui);
     }
 
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &mut device.netplay {
         if callback.decrease_input_delay {
-            netplay::change_input_delay(netplay, netplay.input_delay.saturating_sub(1));
+            crate::netplay::change_input_delay(netplay, netplay.input_delay.saturating_sub(1));
         } else if callback.increase_input_delay {
-            netplay::change_input_delay(netplay, netplay.input_delay + 1);
+            crate::netplay::change_input_delay(netplay, netplay.input_delay + 1);
         }
     }
     (speed_limiter_toggled, callback.paused)

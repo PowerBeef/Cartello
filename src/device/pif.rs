@@ -235,9 +235,11 @@ pub fn process_ram(device: &mut device::Device) {
 }
 
 fn controller_connected(device: &device::Device, port: usize) -> bool {
+    #[cfg(feature = "netplay")]
     if let Some(netplay) = &device.netplay {
-        netplay.connected[port]
-    } else if let Some(playback) = &device.bk2_playback {
+        return netplay.connected[port];
+    }
+    if let Some(playback) = &device.bk2_playback {
         playback.connected(port)
     } else {
         device.ui.config.input.controller_enabled[port]
@@ -245,7 +247,7 @@ fn controller_connected(device: &device::Device, port: usize) -> bool {
 }
 
 pub fn vru_enabled(device: &device::Device) -> bool {
-    device.ui.config.input.emulate_vru && device.netplay.is_none() && device.bk2_playback.is_none()
+    device.ui.config.input.emulate_vru && !device.online() && device.bk2_playback.is_none()
 }
 
 pub fn connect_pif_channels(device: &mut device::Device) {
@@ -291,7 +293,7 @@ pub fn init(device: &mut device::Device) {
     for i in 0..4 {
         if controller_connected(device, i) {
             device.pif.channels[i].pak_type =
-                if device.netplay.is_some() || device.transferpaks[i].cart.rom.is_empty() {
+                if device.online() || device.transferpaks[i].cart.rom.is_empty() {
                     default_pak
                 } else {
                     PakType::TransferPak

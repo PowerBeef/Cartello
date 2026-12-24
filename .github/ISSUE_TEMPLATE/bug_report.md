@@ -22,8 +22,8 @@ For a game-specific issue, include the title, region, revision if known, and the
 ## Environment
 
 - Cartello version or commit
-- Platform, OS version, CPU or Apple chip, GPU and memory
-- Build type (public Mac, internal comparison, profiling or portable)
+- macOS version, Apple chip and memory
+- Build type (public Mac, internal comparison, profiling or internal with developer services)
 - Controller model and connection type, if relevant
 
 ## Graphics and diagnostics

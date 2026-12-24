@@ -3,19 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -m) == arm64 ]] || { echo "Build on Apple silicon." >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=27.0
-export CARTELLO_APPLE_NATIVE=1
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-export CC=/usr/bin/clang CXX=/usr/bin/clang++ AR=/usr/bin/ar
 LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/clang
-export RUSTFLAGS="-C target-cpu=apple-m1 -C link-arg=-Wl,-headerpad_max_install_names"
+# Use the same Apple CPU and linker settings as direct Cargo checks.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 # SDL's embedded pkg-config parser splits its own install path at spaces.
 CARGO_TARGET_DIR="${TMPDIR%/}/cartello-$(pwd | cksum | cut -d' ' -f1)-xcode"
 export SDKROOT LIBCLANG_PATH CARGO_TARGET_DIR
 swift=(xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -module-cache-path target/Modules -O -whole-module-optimization)
 variant=user
 out=target
-features=(--no-default-features --features kosmickrisp)
+features=(--no-default-features)
 unset CARTELLO_PROFILE_BUILD
 if [[ ${1:-} == internal || ${1:-} == profile ]]; then
     variant=$1
@@ -27,6 +25,10 @@ if [[ ${1:-} == internal || ${1:-} == profile ]]; then
         export CARTELLO_PROFILE_BUILD=1
         swift+=(-D CARTELLO_PROFILE)
     fi
+fi
+if [[ ${CARTELLO_DEV_SERVICES:-0} == 1 ]]; then
+    [[ $variant == internal ]] || { echo "Developer services require the internal build." >&2; exit 1; }
+    features+=(--features netplay,achievements,dev-usb)
 fi
 if [[ $# -gt 1 || ! ${1:-} =~ ^(swift|test|benchmark)?$ ]]; then
     echo "Usage: $0 [internal|profile] [swift|test|benchmark]" >&2

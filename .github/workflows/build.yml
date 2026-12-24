@@ -14,170 +14,11 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_PROFILE_DEV_DEBUG: full
-  RA_HARDCORE: ${{ github.ref_type == 'tag' && 'true' || 'false' }}
-  NETPLAY_ID: ${{ github.ref_type == 'tag' && secrets.NETPLAY_ID || 'dev' }}
-  OBFSTR_SEED: ${{ github.ref_type == 'tag' && github.run_id || 'FIXED' }}
-  BUILD_PROFILE: ${{ github.ref_type == 'tag' && 'release' || 'dev' }}
-  BUILD_DIR: ${{ github.ref_type == 'tag' && 'release' || 'debug' }}
 
 jobs:
-  build-linux:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            arch: linux-x86_64
-            llvm: X64
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            arch: linux-aarch64
-            llvm: ARM64
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          fetch-depth: 0
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          target: ${{ matrix.target }}
-          cache: ${{ github.ref_type != 'tag' }}
-      - name: Set LLVM_VERSION
-        run:
-          echo "LLVM_VERSION=$(rustc --version --verbose | grep "LLVM version" | cut
-          -d':' -f2 | xargs)" >> $GITHUB_ENV
-      - name: Install SDL Dependencies
-        # https://wiki.libsdl.org/SDL3/README-linux#build-dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y build-essential git make \
-            pkg-config cmake ninja-build gnome-desktop-testing libasound2-dev libpulse-dev \
-            libaudio-dev libfribidi-dev libjack-dev libsndio-dev libx11-dev libxext-dev \
-            libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
-            libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev \
-            libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libthai-dev libusb-1.0-0-dev \
-            libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev libfontconfig-dev
-        env:
-          DEBIAN_FRONTEND: noninteractive
-      - name: Install LLVM and Clang
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: ${{ env.LLVM_VERSION }}
-          force-url:
-            https://github.com/llvm/llvm-project/releases/download/llvmorg-${{
-            env.LLVM_VERSION }}/LLVM-${{ env.LLVM_VERSION }}-Linux-${{
-            matrix.llvm }}.tar.xz
-      - name: Build
-        run: |
-          cargo build --profile ${{ env.BUILD_PROFILE }} -v --target=${{ matrix.target }}
-          mkdir output
-          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/cartello output/cartello-${{ matrix.arch }}
-      - name: Upload file
-        if: ${{ github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cartello-${{ matrix.arch }}
-          path: output/cartello-${{ matrix.arch }}
-          archive: false
-
-  build-windows:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            arch: windows-x86_64
-            llvm: win64
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            arch: windows-aarch64
-            llvm: woa64
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          fetch-depth: 0
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          target: ${{ matrix.target }}
-          cache: ${{ github.ref_type != 'tag' }}
-      - name: Set LLVM_VERSION
-        run: |
-          $llvm_version = rustc --version --verbose | Select-String "LLVM version" | ForEach-Object { $_.Line.Split(":")[1].Trim() }
-          echo "LLVM_VERSION=$llvm_version" >> $env:GITHUB_ENV
-      - name: Install LLVM and Clang
-        run: |
-          $version = $env:LLVM_VERSION
-          $asset = "LLVM-$version-${{ matrix.llvm }}.msi"
-          $msi = Join-Path $env:RUNNER_TEMP $asset
-          $log = Join-Path $env:RUNNER_TEMP 'llvm-install.log'
-
-          Invoke-WebRequest `
-            -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$asset" `
-            -OutFile $msi
-
-          $installer = Start-Process msiexec.exe -Wait -PassThru -ArgumentList `
-            "/i `"$msi`" /qn /norestart /L*v `"$log`""
-          if ($installer.ExitCode -notin @(0, 3010)) {
-            Get-Content $log -Tail 60
-            throw "LLVM MSI exited with code $($installer.ExitCode)"
-          }
-
-          $bin = Join-Path $env:ProgramFiles 'LLVM\bin'
-          $reported = & "$bin\clang-cl.exe" --version
-          $reported | Write-Host
-          if ($LASTEXITCODE -ne 0 -or
-              ($reported -join "`n") -notmatch "clang version $([regex]::Escape($version))\b") {
-            throw "Expected clang-cl $version in $bin"
-          }
-
-          $bin >> $env:GITHUB_PATH
-          "LIBCLANG_PATH=$bin" >> $env:GITHUB_ENV
-      - name: Build
-        run: |
-          cargo build --profile ${{ env.BUILD_PROFILE }} -v --target=${{ matrix.target }}
-          mkdir output
-          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/cartello.exe output/cartello-${{ matrix.arch }}.exe
-        env:
-          CC: clang-cl
-          CXX: clang-cl
-      - name: Upload unsigned artifact
-        if: ${{ github.ref_type == 'tag' }}
-        id: upload-unsigned-artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: cartello-${{ matrix.arch }}
-          path: output/cartello-${{ matrix.arch }}.exe
-          archive: true
-      - name: SignPath
-        if: ${{ github.ref_type == 'tag' }}
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
-          organization-id: "${{ secrets.SIGNPATH_ORG_ID }}"
-          project-slug: "cartello"
-          artifact-configuration-slug: "cartello-${{ matrix.arch }}"
-          signing-policy-slug: "release-signing"
-          github-artifact-id: "${{ steps.upload-unsigned-artifact.outputs.artifact-id }}"
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: output-signed
-      - name: Upload signed artifact
-        if: ${{ github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cartello-${{ matrix.arch }}
-          path: output-signed/cartello-${{ matrix.arch }}.exe
-          archive: false
-          overwrite: true
-
   build-macos:
     # Never send pull requests to the manual graphics qualification runner.
-    runs-on: ${{ github.ref_type == 'tag' && (vars.MACOS_RELEASE_RUNNER || 'macos-latest') || 'macos-15' }}
+    runs-on: ${{ github.ref_type == 'tag' && vars.MACOS_RELEASE_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -188,16 +29,26 @@ jobs:
         with:
           target: aarch64-apple-darwin
           cache: ${{ github.ref_type != 'tag' }}
-      - name: Compile the portable core on non-release builds
+      - name: Check the Apple silicon core and Swift sources
         if: github.ref_type != 'tag'
-        env:
-          AR: /usr/bin/ar
-          CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: /usr/bin/clang
-          RUSTFLAGS: "-C target-cpu=apple-m1 -C link-arg=-Wl,-headerpad_max_install_names"
         run: |
+          test "$(uname -m)" = arm64
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          cargo build --locked --lib --no-default-features --features kosmickrisp --target aarch64-apple-darwin
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          cargo build --locked --lib
+          cargo tree --locked --edges normal,build --prefix none > "$RUNNER_TEMP/public-dependencies"
+          if grep -E '^(slint|clap|winresource|mimalloc|ggrs|matchbox_socket|reqwest|discord-rich-presence|tokio) v' "$RUNNER_TEMP/public-dependencies"; then
+            echo "Unexpected dependency in the public core"
+            exit 1
+          fi
+          xcrun swiftc -frontend -parse macOS/Shared/*.swift macOS/App/*.swift macOS/Player/*.swift
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          if [[ ${sdk%%.*} -ge 27 ]]; then
+            xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck macOS/Shared/*.swift macOS/App/*.swift
+            xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift
+            ./macOS/build.sh test
+          fi
       - name: Build the KosmicKrisp-only app
         if: github.ref_type == 'tag'
         run: |
@@ -249,83 +100,23 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  build-android:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          fetch-depth: 0
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          target: x86_64-linux-android,aarch64-linux-android
-          cache: ${{ github.ref_type != 'tag' }}
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platforms;android-33 ndk;30.0.16248370"
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-      - name: Decode keystore and create jks
-        if: ${{ github.ref_type == 'tag' }}
-        working-directory: android-project
-        run: |
-          echo "${{ secrets.ANDROID_KEYSTORE }}" | base64 --decode > app/keystore.jks
-
-          cat <<EOF > keystore.properties
-          storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}
-          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
-          keyAlias=cartello
-          storeFile=keystore.jks
-          EOF
-      - name: Build
-        working-directory: android-project
-        run: |
-          CARGO_BUILD_WARNINGS=warn cargo install --locked --git https://github.com/bbqsrc/cargo-ndk.git cargo-ndk
-          ./gradlew assemble${{ env.BUILD_PROFILE == 'release' && 'Release' || 'Debug' }}
-          ./gradlew bundle${{ env.BUILD_PROFILE == 'release' && 'Release' || 'Debug' }}
-          mkdir output
-          cp app/build/outputs/apk/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.apk output/cartello-android.apk
-          cp app/build/outputs/bundle/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.aab output/cartello-android.aab
-      - name: Upload apk
-        if: ${{ github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cartello-android-apk
-          path: android-project/output/cartello-android.apk
-          archive: false
-      - name: Upload aab
-        if: ${{ github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cartello-android-aab
-          path: android-project/output/cartello-android.aab
-          archive: false
-
   collect-artifacts:
     name: Collect release artifacts
-    needs: [build-linux, build-windows, build-macos, build-android]
+    needs: build-macos
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download all workflow artifacts
+      - name: Download the verified Mac archive
         uses: actions/download-artifact@v8
         with:
-          skip-decompress: true
           merge-multiple: true
+          skip-decompress: true
           path: release-artifacts
-      - name: Remove android aab
-        run: |
-          rm -f release-artifacts/cartello-android.aab
       - name: Add files to release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          files: release-artifacts/*
+          files: release-artifacts/cartello-macos-aarch64.zip
+          fail_on_unmatched_files: true

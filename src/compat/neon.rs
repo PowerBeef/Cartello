@@ -169,7 +169,7 @@ pub(super) unsafe fn _mm_set1_epi32(value: i32) -> V {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device as reference;
+    use crate::device::simd as reference;
     use std::mem::transmute;
 
     fn bits(value: V) -> u128 {

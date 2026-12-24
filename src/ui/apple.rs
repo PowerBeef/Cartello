@@ -1,7 +1,6 @@
 //! Synchronous boundary for the Swift player. Each helper owns one SDL window,
 //! one emulator and a GameController session for its entire lifetime.
-use crate::{Args, ui};
-use clap::Parser;
+use crate::ui;
 use std::ffi::{CStr, c_char};
 
 #[derive(Debug, Clone, Copy)]
@@ -37,12 +36,16 @@ pub struct Settings {
     rewind: bool,
     volume: f32,
     players: usize,
+    pub load_state: Option<u32>,
+    pub bk2_input_log: Option<std::path::PathBuf>,
+    #[cfg(feature = "netplay")]
+    pub netplay: Option<crate::netplay::NetplayConfig>,
 }
 
 #[derive(Debug)]
 pub struct Session {
     callbacks: Callbacks,
-    settings: Settings,
+    pub settings: Settings,
 }
 
 impl Session {
@@ -50,7 +53,8 @@ impl Session {
         let settings = self.settings;
         ui.apple = Some(self.callbacks);
         ui.audio.gain = settings.volume.clamp(0., 2.);
-        ui.config.session_only();
+        ui.video.fullscreen = settings.fullscreen;
+        ui.video.widescreen = settings.widescreen;
         ui.config.video = ui::config::Video {
             upscale: settings.upscale,
             crt: settings.crt,
@@ -64,11 +68,6 @@ impl Session {
         ui.config.emulation.rewind = settings.rewind;
         ui.config.input.controller_enabled = std::array::from_fn(|i| i < settings.players);
         ui.config.input.emulate_vru = false;
-        ui.config
-            .input
-            .input_profiles
-            .insert("default".into(), ui::input_profile::get_default_profile());
-        ui.config.input.input_profile_binding[0] = "default".into();
     }
 }
 
@@ -87,7 +86,6 @@ pub fn test_root() -> Option<&'static std::path::Path> {
 // Keep the native ABI, the SDL loader and the pipeline cache on one allowlist.
 pub fn driver_files(driver: u32) -> Option<(&'static str, &'static str)> {
     match driver {
-        #[cfg(all(feature = "kosmickrisp", target_arch = "aarch64"))]
         28 => Some(("libvulkan.1.dylib", "kosmickrisp-pipelines.bin")),
         #[cfg(feature = "internal-moltenvk")]
         14 => Some(("libMoltenVK.dylib", "moltenvk-pipelines.bin")),
@@ -121,15 +119,10 @@ pub unsafe extern "C" fn cartello_play_v2(
     if !matches!(settings.upscale, 1 | 2 | 4 | 8) || !(1..=4).contains(&settings.players) {
         return 2;
     }
-    let mut args = Args::parse_from(["Cartello", "--", path]);
-    if std::env::var_os("CARTELLO_TEST_DATA").is_some() {
-        if test_root().is_none() {
-            return 2;
-        }
-        args.rng_seed = Some(64);
-        args.disable_expansion_pak = Some(std::env::var_os("CARTELLO_TEST_4MB").is_some());
+    if std::env::var_os("CARTELLO_TEST_DATA").is_some() && test_root().is_none() {
+        return 2;
     }
-    args.apple = Some(Session {
+    let session = Session {
         callbacks: Callbacks {
             driver,
             read_pad,
@@ -137,12 +130,8 @@ pub unsafe extern "C" fn cartello_play_v2(
             command,
         },
         settings,
-    });
-    let (close, runtime) = crate::create_runtime();
-    let _guard = runtime.enter();
-    let result = crate::run(args, 2);
-    let _ = close.send(());
-    match result {
+    };
+    match crate::run(std::path::Path::new(path), session) {
         Ok(()) => 0,
         Err(e) => {
             if let Some(failure) = e
@@ -156,4 +145,15 @@ pub unsafe extern "C" fn cartello_play_v2(
             1
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn driver_allowlist_matches_build() {
+    assert_eq!(driver_files(28).unwrap().1, "kosmickrisp-pipelines.bin");
+    assert_eq!(
+        driver_files(14).is_some(),
+        cfg!(feature = "internal-moltenvk")
+    );
+    assert!(driver_files(0).is_none());
 }

@@ -4,13 +4,13 @@ Cartello preserves the Git history of [Gopher64](https://github.com/gopher64/gop
 
 ## Source snapshots
 
-The following dependencies are included at the revisions used by the original checkout. Updating them is a Cartello maintenance decision.
+The renderer is included at the revision used by the original checkout. Updating them is a Cartello maintenance decision.
 
 | Source and original revision | Local license |
 | --- | --- |
 | [ParaLLEl-RDP standalone](https://github.com/gopher64/parallel-rdp-standalone/tree/15a327d636f9c975faa2380eec2b3394993f9086) | [LICENSE](parallel-rdp/parallel-rdp-standalone/LICENSE) |
-| [libadrenotools](https://github.com/gopher64/libadrenotools/tree/1c49a786bb0442f5192d983eb30138aad878c74b) | [LICENSE](android-project/libadrenotools/LICENSE) |
-| [liblinkernsbypass](https://github.com/bylaws/liblinkernsbypass/tree/aa3975893d83ef1bc84c321ec60c65fbf1287887) | [LICENSE](android-project/libadrenotools/lib/linkernsbypass/LICENSE) |
+
+Historical Android code from [libadrenotools](https://github.com/gopher64/libadrenotools/tree/1c49a786bb0442f5192d983eb30138aad878c74b) and [liblinkernsbypass](https://github.com/bylaws/liblinkernsbypass/tree/aa3975893d83ef1bc84c321ec60c65fbf1287887) was retired with the Android target. Their original notices remain in Git history.
 
 The [remaining submodules](.gitmodules) provide [sse2neon](https://github.com/DLTcollab/sse2neon) and [rcheevos](https://github.com/RetroAchievements/rcheevos). Use a recursive clone to obtain the pinned revisions and their license files.
 
