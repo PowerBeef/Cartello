@@ -9,6 +9,8 @@ final class Player: NSObject {
   static let shared = Player()
   let pads = GamePads()
   var settings = PlaySettings()
+  private var mappers = [PadMapper?](repeating: nil, count: 4)
+  private var windowFit: WindowFit?
   var title = ""
   let testing = ProcessInfo.processInfo.environment["CARTELLO_TEST_DATA"] != nil
   #if CARTELLO_PROFILE
@@ -72,14 +74,14 @@ final class Player: NSObject {
         }
       }
     #endif
-    guard !testing, ready, NSApp.isActive, let pad = pads.ports[port]?.extendedGamepad else {
+    guard !testing, ready, NSApp.isActive, let mapper = mappers[port] else {
       return 0
     }
-    return PadState(pad, swapAB: settings.swapAB).packed(deadzone: settings.deadzone)
+    return mapper.read()
   }
 
   func rumble(_ port: Int, on: Bool) {
-    guard settings.rumble, on else {
+    guard settings.rumble, mappers[port]?.layout.rumbleEnabled != false, on else {
       motors[port]?.stop()
       return
     }
@@ -96,7 +98,14 @@ final class Player: NSObject {
     if !ready {
       ready = true
       pads.reserveKeyboard = settings.keyboardOnly
-      pads.onDisconnect = { [weak self] port in self?.motors.removeValue(forKey: port)?.stop() }
+      pads.onConnect = { [weak self] port, device in
+        guard let self else { return }
+        mappers[port] = PadMapper(settings.layout(for: device, port: port), source: device.source)
+      }
+      pads.onDisconnect = { [weak self] port in
+        self?.mappers[port] = nil
+        self?.motors.removeValue(forKey: port)?.stop()
+      }
       if !testing { pads.start() }
       let game = NSMenu(title: "Game")
       var actions: [(String, String, GameCommand)] = [
@@ -114,7 +123,10 @@ final class Player: NSObject {
       }
       NSApp.mainMenu?.insertItem(NSMenuItem(), at: 1)
       NSApp.mainMenu?.item(at: 1)?.submenu = game
-      NSApp.windows.first(where: { $0.isVisible })?.title = title
+      if let window = NSApp.windows.first(where: { $0.isVisible }) {
+        window.title = title
+        windowFit = WindowFit(window, preserveAspect: true)
+      }
       if !testing { NSApp.activate() }
       FileHandle.standardOutput.write(Data("CARTELLO_READY\n".utf8))
     }

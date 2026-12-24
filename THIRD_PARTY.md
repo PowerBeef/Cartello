@@ -17,3 +17,11 @@ The [remaining submodules](.gitmodules) provide [sse2neon](https://github.com/DL
 ## Mac graphics
 
 The [Vulkan dependency lock](macOS/Dependencies/Vulkan.lock.json) records the source and build inputs for Mesa KosmicKrisp, the Khronos Vulkan Loader and SPIRV-Tools. Their notices are packaged in `Cartello.app/Contents/Resources/Licenses`. Internal comparison builds also use [MoltenVK](https://github.com/KhronosGroup/MoltenVK).
+
+## Library cover art
+
+Cartello indexes only the `boxart_front.png` paths published by [n64-tools N64 Flashcart Menu Metadata](https://github.com/n64-tools/n64-flashcart-menu-metadata/tree/1ac11a23a686855ab364b145027186f2f3060658). The project credits [ABeezy](https://forums.launchbox-app.com/files/file/2606-abeezys-nintendo-64-box-fronts/) for the NTSC artwork. Its software uses the [Unlicense](https://github.com/n64-tools/n64-flashcart-menu-metadata/blob/main/LICENSE). The artwork belongs to its respective rights holders. Cartello packages the [path index](macOS/Covers/FrontCovers.json) and [credits](macOS/Covers/CoverCredits.txt) and downloads images individually for the local library. Do not bundle third-party covers with the app.
+
+## Controller illustration
+
+The [controller artwork](macOS/App/Controller.svg) was drawn for Cartello using Evan-Amos’s public-domain [front view](https://commons.wikimedia.org/wiki/File:Nintendo-64-Controller-Gray-Flat.jpg) and [rear view](https://commons.wikimedia.org/wiki/File:N64-Controller-Gray-Back.jpg) as visual references. The photos are not bundled.

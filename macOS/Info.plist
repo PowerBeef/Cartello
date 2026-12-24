@@ -14,7 +14,11 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>GCSupportsControllerUserInteraction</key><true/>
-    <key>GCSupportedGameControllers</key><array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
+    <key>GCSupportedGameControllers</key>
+    <array>
+        <dict><key>ProfileName</key><string>ExtendedGamepad</string></dict>
+        <dict><key>ProfileName</key><string>MicroGamepad</string></dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array><dict>
         <key>CFBundleTypeName</key><string>Nintendo 64 ROM</string>

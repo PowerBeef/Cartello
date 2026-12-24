@@ -1,0 +1,9 @@
+Cartello front covers
+
+Cartello indexes the front-cover paths published by n64-tools for N64
+Flashcart Menu Metadata. The project credits ABeezy for NTSC artwork.
+https://github.com/n64-tools/n64-flashcart-menu-metadata/tree/1ac11a23a686855ab364b145027186f2f3060658
+https://forums.launchbox-app.com/files/file/2606-abeezys-nintendo-64-box-fronts/
+
+The upstream software is released under the Unlicense. Game artwork
+belongs to its respective rights holders. No game art is bundled.

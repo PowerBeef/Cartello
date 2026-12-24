@@ -13,7 +13,8 @@ struct PlaySettings: Codable, Equatable {
   private enum CodingKeys: String, CodingKey {
     case upscale, crt, vsync, widescreen, fullscreen
     case integerScaling = "integer_scaling"
-    case ssaa, overclock, rewind, volume, players, deadzone, rumble, swapAB, keyboardOnly
+    case ssaa, overclock, rewind, volume, players, deadzone, rumble, swapAB, keyboardOnly, layouts,
+      controllerProfiles
   }
 
   var upscale = 2
@@ -31,6 +32,40 @@ struct PlaySettings: Codable, Equatable {
   var rumble = true
   var swapAB = false
   var keyboardOnly = false
+  private var layouts: [Int: PadLayout]?
+  var controllerProfiles: [String: ProfileBank]?
+
+  func hasPlayerLayout(_ port: Int) -> Bool {
+    guard let saved = layouts?[port] else { return false }
+    return saved != PadLayout()
+  }
+
+  subscript(player port: Int) -> PadLayout {
+    get {
+      if let saved = layouts?[port] { return saved }
+      // Prior releases only had global dead zone and A/B preferences.
+      var layout = PadLayout()
+      layout.deadzone = deadzone
+      if swapAB { layout.swapAB() }
+      return layout
+    }
+    set {
+      if layouts == nil { layouts = [:] }
+      layouts?[port] = newValue
+    }
+  }
+
+  mutating func resetGameplayAndDisplay() {
+    let controls = self
+    self = PlaySettings()
+    players = controls.players
+    deadzone = controls.deadzone
+    rumble = controls.rumble
+    swapAB = controls.swapAB
+    keyboardOnly = controls.keyboardOnly
+    layouts = controls.layouts
+    controllerProfiles = controls.controllerProfiles
+  }
 }
 
 // Wire format shared with src/ui/input_profile.rs. GameController's positive
@@ -38,51 +73,18 @@ struct PlaySettings: Codable, Equatable {
 struct PadState {
   var x: Float = 0
   var y: Float = 0
-  var cX: Float = 0
-  var cY: Float = 0
   var buttons: UInt32 = 0
 
-  init() {}
-
-  init(_ pad: GCExtendedGamepad, swapAB: Bool) {
-    x = pad.leftThumbstick.xAxis.value
-    y = pad.leftThumbstick.yAxis.value
-    cX = pad.rightThumbstick.xAxis.value
-    cY = pad.rightThumbstick.yAxis.value
-    let dpad = pad.dpad
-    set(0, dpad.right.isPressed)
-    set(1, dpad.left.isPressed)
-    set(2, dpad.down.isPressed)
-    set(3, dpad.up.isPressed)
-    set(4, pad.buttonMenu.isPressed)
-    set(5, pad.leftTrigger.isPressed || pad.rightTrigger.isPressed)
-    set(swapAB ? 7 : 6, pad.buttonX.isPressed)
-    set(swapAB ? 6 : 7, pad.buttonA.isPressed)
-    set(8, pad.buttonB.isPressed)
-    set(11, pad.buttonY.isPressed)
-    set(12, pad.rightShoulder.isPressed)
-    set(13, pad.leftShoulder.isPressed)
-    set(15, pad.buttonOptions?.isPressed == true)
-  }
-
-  mutating func set(_ bit: Int, _ pressed: Bool) {
-    if pressed { buttons |= 1 << bit }
-  }
-
-  func packed(deadzone: Double) -> UInt32 {
-    var value = buttons
-    if cX >= 0.5 { value |= 1 << 8 }
-    if cX <= -0.5 { value |= 1 << 9 }
-    if cY <= -0.5 { value |= 1 << 10 }
-    if cY >= 0.5 { value |= 1 << 11 }
+  func packed(deadzone: Double, sensitivity: Double = 100) -> UInt32 {
     let distance = (x * x + y * y).squareRoot()
     let cutoff = Float(min(max(deadzone, 0), 95) / 100)
-    guard distance > cutoff else { return value }
-    let radius = min(99, (distance - cutoff) * 85 / (1 - cutoff))
+    guard distance > cutoff else { return buttons }
+    let gain = Float(min(150, max(50, sensitivity)) / 100)
+    let radius = min(99, (distance - cutoff) * 85 / (1 - cutoff) * gain)
     func axis(_ a: Float) -> UInt32 {
       UInt32(UInt8(bitPattern: Int8(clamping: Int((a / distance * radius).rounded()))))
     }
-    return value | (axis(x) << 16) | (axis(y) << 24)
+    return buttons | (axis(x) << 16) | (axis(y) << 24)
   }
 }
 
@@ -103,8 +105,12 @@ func assignedPorts<ID: Hashable>(_ ports: [ID?], available: [ID], first: Int) ->
 @MainActor @Observable
 final class GamePads {
   private(set) var ports = [GCController?](repeating: nil, count: 4)
+  private(set) var devices = [PadDevice?](repeating: nil, count: 4)
+  private(set) var discoveryOrder: [PadDevice] = []
   private var observers: [NSObjectProtocol] = []
-  var reserveKeyboard = false { didSet { refresh() } }
+  // A new keyboard reservation changes the start port for the entire lineup.
+  var reserveKeyboard = false { didSet { if !observers.isEmpty { refresh(reassign: true) } } }
+  var onConnect: ((Int, PadDevice) -> Void)?
   var onDisconnect: ((Int) -> Void)?
   var count: Int { ports.compactMap { $0 }.count }
 
@@ -125,12 +131,41 @@ final class GamePads {
     observers.removeAll()
   }
 
-  private func refresh() {
-    let connected = GCController.controllers().filter { $0.extendedGamepad != nil }
-    let next = assignedPorts(ports, available: connected, first: reserveKeyboard ? 1 : 0)
+  private func refresh(reassign: Bool = false) {
+    let connected = GCController.controllers()
+    attach(
+      connected.compactMap { controller in
+        guard let source = PadSource(controller) else { return nil }
+        return (controller, source)
+      }, reassign: reassign)
+  }
+
+  func attach(_ connected: [(GCController, PadSource)], reassign: Bool = false) {
+    let current = reassign ? [GCController?](repeating: nil, count: ports.count) : ports
+    let next = assignedPorts(current, available: connected.map(\.0), first: reserveKeyboard ? 1 : 0)
+    var resolved = [PadDevice?](repeating: nil, count: ports.count)
+    for i in next.indices {
+      if let pad = next[i], let old = ports.firstIndex(of: pad) { resolved[i] = devices[old] }
+    }
+    for i in next.indices where resolved[i] == nil {
+      guard let pad = next[i], let (_, source) = connected.first(where: { $0.0 === pad }) else {
+        continue
+      }
+      let model = source.model
+      let used = resolved.compactMap { $0?.model == model ? $0?.slot : nil }
+      if let slot = next.indices.first(where: { !used.contains($0) }) {
+        resolved[i] = PadDevice(source, slot: slot)
+      }
+    }
     for i in ports.indices where ports[i] !== next[i] {
       if ports[i] != nil { onDisconnect?(i) }
+      if let device = resolved[i] { onConnect?(i, device) }
     }
+    discoveryOrder = connected.compactMap { pad, _ in
+      guard let index = next.firstIndex(of: pad) else { return nil }
+      return resolved[index]
+    }
+    devices = resolved
     ports = next
   }
 }

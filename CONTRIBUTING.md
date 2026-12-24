@@ -35,7 +35,8 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Area | Start here |
 | --- | --- |
 | SwiftUI library, settings, artwork and launch errors | [macOS/App](macOS/App) |
-| Controller mapping, settings encoding and renderer selection | [macOS/Shared](macOS/Shared) |
+| Native controller discovery, mapping and profiles | [NativePad.swift](macOS/Shared/NativePad.swift), [PadMapping.swift](macOS/Shared/PadMapping.swift), [ControllerProfiles.swift](macOS/Shared/ControllerProfiles.swift) |
+| Port assignment, settings encoding and renderer selection | [macOS/Shared](macOS/Shared) |
 | Player process and Swift-to-Rust interface | [macOS/Player](macOS/Player) and [src/ui/apple.rs](src/ui/apple.rs) |
 | Nintendo 64 hardware, SDK behavior and test sources | [Research guide](docs/n64/README.md) and [source catalog](docs/n64/sources.csv) |
 | Emulated hardware, input and persistence | [src/device](src/device), [src/ui](src/ui) and [src/savestates.rs](src/savestates.rs) |
@@ -43,7 +44,9 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Mac dependency preparation and bundle checks | [macOS/Dependencies](macOS/Dependencies) |
 | Optional services | [Feature declarations](Cargo.toml) and [internal setup](macOS/README.md#optional-developer-services) |
 | Save compatibility | [Persistent data](src/ui/storage.rs) and [cross-version check](macOS/Tests/save_compatibility.py) |
-| App icons | [data/icon/generate.swift](data/icon/generate.swift) and [generator](data/icon/generate.sh) |
+| Project logo and Mac app icon | [Source artwork](data/icon/artwork.jpg) · [Icon generator](data/icon/generate.swift) |
+
+To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root and then `./macOS/build.sh` to rebuild the Mac icon set. Keep both generated PNGs with the source artwork.
 
 ## Choose checks for the change
 
@@ -70,3 +73,9 @@ Keep each pull request focused. Describe the behavior, affected platforms and ch
 Keep local games in `roms/` or outside the checkout. Use `target/` for generated apps, ZIPs and local reports. Review `git diff --cached --stat` and `git diff --cached --check` before committing. Exclude game files, save data, credentials and personal paths from commits, issue reports and CI uploads.
 
 Use the [issue tracker](https://github.com/PowerBeef/Cartello/issues/new/choose) for reproducible bugs. Include the game title, region, revision if known, and the shortest steps that show the problem. On Mac, **Game → Copy Graphics Details** collects renderer information without including the game path.
+
+## Cover index
+
+Builds use the checked-in [n64-tools front-cover index](macOS/Covers/FrontCovers.json) offline. Run `python3 -B macOS/Tools/cover_index.py` to regenerate it with Git and Python 3. The generator reads the pinned Git tree and selects regional and shared `boxart_front.png` paths. It never scans a local game library. When updating the pinned revision, check the path conventions, [credits](macOS/Covers/CoverCredits.txt) and upstream terms.
+
+Run `./macOS/build.sh test` for synthetic cover and cache tests, then `./macOS/build.sh` for resource and package checks. Keep the welcome banner and missing-cover preview on the same SwiftUI cartridge view. Keep downloaded images and personal game details out of source, logs and release bundles.

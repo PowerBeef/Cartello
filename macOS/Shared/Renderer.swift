@@ -90,7 +90,8 @@ enum Renderer: String, CaseIterable, Sendable {
     #if CARTELLO_PROFILE
       // Rust checks the marker and temp-root boundary before initializing Vulkan.
       if diagnostics, self == .kosmickrisp, inherited["CARTELLO_TEST_DATA"] != nil,
-        let level = inherited["CARTELLO_GPU_TIMERS"], ["1", "2"].contains(level) {
+        let level = inherited["CARTELLO_GPU_TIMERS"], ["1", "2"].contains(level)
+      {
         result["PARALLEL_RDP_BENCH"] = level
       }
     #endif

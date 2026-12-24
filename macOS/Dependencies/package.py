@@ -99,6 +99,12 @@ def audit(contents, variant):
             require(b"moltenvk" not in (contents / "MacOS" / name).read_bytes().lower(),
                     f"Internal driver selection in public {name}")
     require((contents / "Resources/LICENSE.txt").is_file(), "Missing license")
+    require((contents / "Resources/Controller.svg").is_file(), "Missing controller artwork")
+    for name in ("FrontCovers.json", "Licenses/CoverCredits.txt"):
+        resource = contents / "Resources" / name
+        source = HERE.parent / "Covers" / resource.name
+        require(resource.is_file() and resource.read_bytes() == source.read_bytes(),
+                "Missing or stale cover metadata: " + name)
     manifests = list((contents / "Resources/vulkan").rglob("*.json"))
     require(manifests == [contents / MANIFEST], "Wrong ICD inventory")
     for notice in ("Mesa-Copyright.txt", "vulkan-loader-LICENSE.txt", "spirv-tools-LICENSE", "libclc-LICENSE.TXT"):

@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="956" viewBox="0 0 960 956">
+  <title>Three-grip controller, front</title>
+  <!-- Hand-drawn in the same coordinates as the live controls in ControllerPreview.swift. -->
+  <defs>
+    <linearGradient id="housing" x2="0" y2="1">
+      <stop stop-color="#a6a6ad"/><stop offset=".36" stop-color="#ccccd0"/>
+      <stop offset=".65" stop-color="#acadb3"/><stop offset="1" stop-color="#84848a"/>
+    </linearGradient>
+    <linearGradient id="handle" x2="1" y2=".2">
+      <stop stop-color="#86878c"/><stop offset=".1" stop-color="#c3c3c8"/>
+      <stop offset=".32" stop-color="#d3d3d7"/><stop offset=".72" stop-color="#b7b7bd"/>
+      <stop offset=".94" stop-color="#8a8a91"/><stop offset="1" stop-color="#74747c"/>
+    </linearGradient>
+    <linearGradient id="bump" x2="0" y2="1">
+      <stop stop-color="#8e8e95"/><stop offset=".47" stop-color="#62636b"/><stop offset="1" stop-color="#414149"/>
+    </linearGradient>
+    <linearGradient id="face" x1=".46" y1="0" x2=".54" y2="1">
+      <stop stop-color="#c8c9ce"/><stop offset=".32" stop-color="#d9dadd"/>
+      <stop offset=".6" stop-color="#cbccd1"/><stop offset="1" stop-color="#98999f"/>
+    </linearGradient>
+    <linearGradient id="bridge" x2="0" y2="1">
+      <stop stop-color="#bebfc4"/><stop offset=".48" stop-color="#cdced2"/>
+      <stop offset="1" stop-color="#d8d9dc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2="1" y2="0">
+      <stop stop-color="#73747d" stop-opacity=".8"/><stop offset=".16" stop-color="#f8f8ff" stop-opacity=".5"/>
+      <stop offset=".27" stop-color="#e7e7ed" stop-opacity="0"/><stop offset=".77" stop-color="#c3c3c7" stop-opacity="0"/>
+      <stop offset=".94" stop-color="#787981" stop-opacity=".28"/><stop offset="1" stop-color="#55565d" stop-opacity=".68"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2=".24" y2="1">
+      <stop stop-color="#92939a"/><stop offset=".75" stop-color="#ededf1"/><stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="well" cx=".7" cy=".32" r=".73">
+      <stop stop-color="#eeeef1"/><stop offset=".89" stop-color="#c4c4c9"/><stop offset="1" stop-color="#b3b3ba"/>
+    </radialGradient>
+    <radialGradient id="pad" cx=".4" cy=".28" r=".8">
+      <stop stop-color="#919198"/><stop offset=".8" stop-color="#66676e"/><stop offset="1" stop-color="#4a4a51"/>
+    </radialGradient>
+    <radialGradient id="cup" cx=".37" cy=".77" r=".73">
+      <stop stop-color="#a8a9b0"/><stop offset=".52" stop-color="#7f8087"/>
+      <stop offset=".95" stop-color="#505158"/><stop offset="1" stop-color="#45464b"/>
+    </radialGradient>
+    <radialGradient id="red" cx=".32" cy=".22" r=".88">
+      <stop stop-color="#ff7373"/><stop offset=".38" stop-color="#fa3339"/>
+      <stop offset=".82" stop-color="#e81a27"/><stop offset="1" stop-color="#a60a19"/>
+    </radialGradient>
+    <radialGradient id="green" cx=".36" cy=".22" r=".89">
+      <stop stop-color="#38daa6"/><stop offset=".4" stop-color="#00b77f"/>
+      <stop offset=".8" stop-color="#009c69"/><stop offset="1" stop-color="#00613e"/>
+    </radialGradient>
+    <radialGradient id="blue" cx=".33" cy=".2" r=".85">
+      <stop stop-color="#609afc"/><stop offset=".4" stop-color="#3175f3"/>
+      <stop offset=".84" stop-color="#225acd"/><stop offset="1" stop-color="#11348c"/>
+    </radialGradient>
+    <radialGradient id="yellow" cx=".37" cy=".2" r=".88">
+      <stop stop-color="#fff290"/><stop offset=".4" stop-color="#ffdb36"/>
+      <stop offset=".84" stop-color="#ffc317"/><stop offset="1" stop-color="#d18700"/>
+    </radialGradient>
+    <path id="grip" d="M46 293C39 366 18 409 21 522Q22 617 48 701C65 756 124 753 141 707Q178 602 202 509Q207 478 246 478L287 474Z"/>
+    <path id="shoulder" d="M106 176V159Q106 154 114 149Q150 124 200 118L301 104L295 131Z"/>
+    <path id="plate" d="M480 40Q564 40 644 69Q653 72 657 83L670 116L756 128C845 139 912 201 915 292
+      C919 390 852 449 761 462L671 474C637 480 615 498 608 541
+      C588 669 563 830 524 900C504 936 456 936 436 900C397 830 372 669 352 541
+      C345 498 323 480 289 474L199 462C108 449 41 390 45 292C48 201 115 139 204 128L290 116L303 83
+      Q307 72 316 69Q396 40 480 40Z"/>
+    <path id="cross" d="M-21-74H21Q27-74 27-68V-28H68Q74-28 74-21V21Q74 28 68 28H27V68Q27 74 21 74H-21Q-27 74-27 68V28H-68Q-74 28-74 21V-21Q-74-28-68-28H-27V-68Q-27-74-21-74Z"/>
+    <path id="arrow" d="M-12-36Q-15-36-13-40L-2-60Q0-63 2-60L13-40Q15-36 12-36Z" fill="#aaaab1" stroke="#45454e" stroke-width="2"/>
+    <g id="c">
+      <circle r="30" cy="3" fill="url(#bevel)"/>
+      <circle r="28.5" cy="2" fill="#482e0c"/>
+      <circle r="26.5" fill="url(#yellow)" stroke="#edab09" stroke-width="1.5"/>
+      <path d="M-20-12Q-7-29 13-18" fill="none" stroke="white" stroke-opacity=".55" stroke-width="2"/>
+    </g>
+    <path id="triangle" d="M0-14L14 10H-14Z" fill="#ffe364" stroke="#ab7003" stroke-width="2.5" stroke-linejoin="round"/>
+    <g id="socket">
+      <circle r="40" cy="3" fill="url(#bevel)"/>
+      <circle r="37" cy="2" fill="#20202a"/>
+    </g>
+    <path id="glint" d="M-27-19Q-8-42 18-27" fill="none" stroke="white" stroke-opacity=".46" stroke-width="3" stroke-linecap="round"/>
+    <radialGradient id="stick" cx=".4" cy=".35" r=".72">
+      <stop stop-color="#fafaf9"/><stop offset=".77" stop-color="#e4e3e4"/><stop offset="1" stop-color="#b4b4bc"/>
+    </radialGradient>
+  </defs>
+
+  <!-- The lower molding curves away below the two circular face sections. -->
+  <use xlink:href="#shoulder" fill="url(#bump)" stroke="#595a61" stroke-width="2"/>
+  <use xlink:href="#shoulder" transform="translate(960 0) scale(-1 1)" fill="url(#bump)" stroke="#595a61" stroke-width="2"/>
+  <path d="M46 293C39 366 18 409 21 522Q22 617 48 701C65 756 124 753 141 707Q178 602 202 509Q207 482 239 486L293 491
+    Q340 496 350 548C372 694 398 839 435 904C455 940 505 940 525 904C562 839 588 694 610 548Q620 496 667 491L721 486
+    Q753 482 758 509Q782 602 819 707C836 753 895 756 912 701Q938 617 939 522C942 409 921 366 914 293Z"
+    fill="url(#housing)" stroke="#83838a" stroke-width="3"/>
+  <use xlink:href="#grip" fill="url(#handle)"/>
+  <use xlink:href="#grip" transform="translate(960 0) scale(-1 1)" fill="url(#handle)"/>
+  <use xlink:href="#plate" transform="translate(0 6)" fill="#4c4c55" opacity=".27"/>
+  <use xlink:href="#plate" fill="url(#face)" stroke="#9e9fa5" stroke-width="2"/>
+  <path d="M387 477Q359 488 352 538C371 665 398 829 437 898C457 934 503 934 523 898C562 829 589 665 608 538Q601 488 573 477Z" fill="url(#ridge)" opacity=".28"/>
+  <path d="M290 116L305 78L331 281Z" fill="#a9aab1"/>
+  <path d="M670 116L655 78L629 281Z" fill="#92939a"/>
+  <path d="M305 78Q480 3 655 78L629 281H331Z" fill="url(#bridge)"/>
+  <path d="M331 274L306 79Q480 5 654 79L629 274" fill="none" stroke="white" stroke-opacity=".3" stroke-width="3"/>
+
+  <!-- Recessed direction pad and molded arrows. -->
+  <g transform="translate(198 313)">
+    <circle r="100" fill="url(#well)" stroke="#dfdfe4" stroke-width="2"/>
+    <use xlink:href="#cross" fill="#38383e" stroke="#28282e" stroke-width="8" stroke-linejoin="round"/>
+    <use xlink:href="#cross" transform="translate(0 -2) scale(.96)" fill="url(#pad)" stroke="#999aa1" stroke-width="2"/>
+    <circle r="14" fill="url(#bump)" opacity=".43"/>
+    <use xlink:href="#arrow"/><use xlink:href="#arrow" transform="rotate(90)"/>
+    <use xlink:href="#arrow" transform="rotate(180)"/><use xlink:href="#arrow" transform="rotate(270)"/>
+  </g>
+
+  <!-- The gate is fixed. The ribbed stick cap moves independently in SwiftUI. -->
+  <g transform="translate(480 520)">
+    <circle r="100" fill="url(#bevel)"/>
+    <circle r="96" fill="url(#cup)" stroke="#38393e" stroke-width="3"/>
+    <path d="M0-59L43-43L59 0L43 43L0 59L-43 43L-59 0L-43-43Z" fill="url(#bump)" stroke="#85858e" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M0-54L39-39L54 0L39 39L0 54L-39 39L-54 0L-39-39Z" fill="#24252b" stroke="#393940" stroke-width="4"/>
+  </g>
+
+  <g id="cap" transform="translate(480 520)">
+    <circle r="44" fill="url(#stick)" stroke="#15161c" stroke-width="2"/>
+    <g fill="none" stroke="#c5c5cb" stroke-width="2">
+      <circle r="38"/><circle r="31"/><circle r="24"/><circle r="17"/><circle r="10"/>
+    </g>
+    <circle r="4" fill="#26262b"/>
+  </g>
+
+  <g transform="translate(480 338)">
+    <circle r="44" fill="url(#well)"/>
+    <circle r="34" cy="2" fill="#720913"/>
+    <circle r="32" fill="url(#red)"/>
+    <use xlink:href="#glint" transform="scale(.87)"/>
+    <path d="M-17-7H-24V0H-17V7H-24M-14-7H-6M-10-7V7M-5 7L-1-7L3 7M-4 2H2M7 7V-7H14V0H7L14 7M17-7H25M21-7V7"
+      fill="none" stroke="#ffb0a3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M660 331L721 398" stroke="#96969d" stroke-width="5"/>
+  <path d="M656 332L718 400" stroke="white" stroke-opacity=".55" stroke-width="3"/>
+  <g transform="translate(657 331)">
+    <use xlink:href="#socket"/><circle r="35" fill="url(#green)"/><use xlink:href="#glint"/>
+    <path d="M-9-15H1C13-15 13-2 5-1C15 0 13 15 1 15H-9ZM-8-1H3" fill="none" stroke="#005640" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(723 397)">
+    <use xlink:href="#socket"/><circle r="35" fill="url(#blue)"/><use xlink:href="#glint"/>
+    <path d="M-12 15L-3-15H3L12 15M-9 5H9" fill="none" stroke="#132e7a" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(790 277)">
+    <circle r="65" fill="none" stroke="#f0f0f2" stroke-width="6"/>
+    <circle r="64" fill="none" stroke="#93949b" stroke-width="3"/>
+    <path d="M7-8Q5-15 0-15Q-9-15-9-5V5Q-9 15 0 15Q5 15 7 8" fill="none" stroke="#ababaf" stroke-width="5"/>
+    <use xlink:href="#c" y="-53"/><use xlink:href="#c" x="54"/><use xlink:href="#c" y="54"/><use xlink:href="#c" x="-54"/>
+    <use xlink:href="#triangle" y="-53"/>
+    <use xlink:href="#triangle" transform="translate(54 0) rotate(90)"/>
+    <use xlink:href="#triangle" transform="translate(0 54) rotate(180)"/>
+    <use xlink:href="#triangle" transform="translate(-54 0) rotate(270)"/>
+  </g>
+</svg>

@@ -24,17 +24,22 @@ enum Tests {
       try await exerciseSession(URL(filePath: CommandLine.arguments[1]))
       return
     }
+    try await coverTests()
+    windowTests()
+    libraryLayoutTests()
     rendererTests()
+    try mappingTests()
+    try controllerTests()
     let controller = GCController.withExtendedGamepad()
     let snapshot = controller.extendedGamepad!
     snapshot.buttonA.setValue(1)
     snapshot.leftTrigger.setValue(1)
     snapshot.dpad.setValueForXAxis(0, yAxis: 1)
     snapshot.leftThumbstick.xAxis.setValue(1)
-    let regular = PadState(snapshot, swapAB: false)
-    let swapped = PadState(snapshot, swapAB: true)
-    check(regular.packed(deadzone: 10) == 0x0055_00a8)
-    check(swapped.packed(deadzone: 10) == 0x0055_0068)
+    var layout = PadLayout()
+    check(PadMapper(layout, source: PadSource(extended: snapshot)).read() == 0x0055_00a8)
+    layout.swapAB()
+    check(PadMapper(layout, source: PadSource(extended: snapshot)).read() == 0x0055_0068)
 
     var pad = PadState()
     pad.x = 0.07
@@ -42,17 +47,15 @@ enum Tests {
     check(pad.packed(deadzone: 10) == 0)
     pad.x = -1
     pad.y = 0
-    pad.cY = 1
-    pad.set(7, true)
+    pad.buttons = 0x0880
     check(pad.packed(deadzone: 10) == 0x00ab_0880)
     pad.x = 1
     pad.y = -1
-    pad.cX = -0.7
+    pad.buttons = 0x0a80
     check(pad.packed(deadzone: 10) == 0xba46_0a80)
     pad.x = 0
     pad.y = 1
-    pad.cX = 0.4
-    pad.cY = 0
+    pad.buttons = 0x0080
     check(pad.packed(deadzone: 10) == 0x5500_0080)
 
     let ports = assignedPorts([nil, 2, 3, nil], available: [2, 3, 4], first: 0)
@@ -95,7 +98,467 @@ enum Tests {
     restored.remove(game)
     check(FileManager.default.fileExists(atPath: file.path))
     check(Library(store: store).games.isEmpty)
-    print("Passed pad input, hot-plug, settings and library tests.")
+    print("Passed gamepad mappings, stick calibration, hot-plug, settings and library tests.")
+  }
+
+  static func coverTests() async throws {
+    func header(_ code: String, swap: Int = 0) -> Data {
+      var raw = [UInt8](repeating: 0, count: 4096)
+      raw.replaceSubrange(0..<4, with: [0x80, 0x37, 0x12, 0x40])
+      raw.replaceSubrange(0x3b...0x3e, with: code.utf8)
+      return Data(raw.indices.map { raw[$0 ^ swap] })
+    }
+
+    let index = try FlashcartCatalog(contentsOf: URL(filePath: "macOS/Covers/FrontCovers.json"))
+    guard let front = index.front(for: "CZLE") else { fail("Missing regional front") }
+    check(front.remote.host == "raw.githubusercontent.com")
+    check(front.remote.path.hasPrefix("/n64-tools/n64-flashcart-menu-metadata/"))
+    check(front.remote.path.hasSuffix("/metadata/C/Z/L/E/boxart_front.png"))
+    check(index.front(for: "NSMP")?.code == "NSMP")
+    check(index.front(for: "NFXE")?.code == "NFXE")
+    check(
+      index.front(for: "NFXP")?.remote.path.hasSuffix("/metadata/N/F/X/boxart_front.png") == true)
+    check(index.front(for: "XXXX") == nil && index.front(for: "NFX/") == nil)
+    for mask in [0, 1, 3] { check(CartridgeHeader.code(in: header("CZLE", swap: mask)) == "CZLE") }
+    check(CartridgeHeader.code(in: header("CZLE").prefix(63)) == nil)
+    check(CartridgeHeader.code(in: Data(repeating: 0, count: 64)) == nil)
+
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let game = root.appending(path: "Renamed Game.Z64")
+    let copy = root.appending(path: "A copy.V64")
+    let unknown = root.appending(path: "CZLE.bin")
+    try header("CZLE").write(to: game)
+    try header("CZLE", swap: 1).write(to: copy)
+    try header("XXXX").write(to: unknown)
+    let expected = CartridgeHeader.read(game)
+    check(expected != nil && CartridgeHeader.read(copy) == expected)
+    let littleEndian = root.appending(path: "Reversed.n64")
+    try header("CZLE", swap: 3).write(to: littleEndian)
+    check(CartridgeHeader.read(littleEndian) == expected)
+    try Data("Read me".utf8).write(to: root.appending(path: "Info.txt"))
+    for ext in ["zip", "7z"] {
+      let archive = root.appending(path: "Multiple files." + ext)
+      let tar = Process()
+      tar.executableURL = URL(filePath: "/usr/bin/tar")
+      tar.arguments = [
+        "--format", ext == "7z" ? "7zip" : "zip", "-cf", archive.path, "-C", root.path, "Info.txt",
+        game.lastPathComponent, unknown.lastPathComponent,
+      ]
+      try tar.run()
+      tar.waitUntilExit()
+      check(tar.terminationStatus == 0)
+      check(CartridgeHeader.read(archive) == expected)
+    }
+
+    let custom = root.appending(path: "Choices")
+    let cache = root.appending(path: "Cache")
+    let png = try Data(contentsOf: URL(filePath: "data/icon/cartello_256x256.png"))
+
+    let offline = CoverArt(custom: custom, cache: cache, index: index) { _ in
+      throw URLError(.notConnectedToInternet)
+    }
+    let store = CoverArt(custom: custom, cache: cache, index: index) { url in
+      check(url == front.remote)
+      return png
+    }
+    // A matching filename or a nearby image cannot turn an unknown cartridge into a match.
+    let beside = unknown.deletingPathExtension().appendingPathExtension("png")
+    try png.write(to: beside)
+    check(try await offline.fetch(unknown).isEmpty)
+    check(await store.thumbnail(for: unknown) == nil)
+    check(await store.thumbnail(for: copy) == nil)
+    check(Set(try await store.fetch(game)) == [game, copy])
+    check(try await offline.fetch(copy).isEmpty)
+    check(await offline.thumbnail(for: copy)?.source == .flashcart(front))
+    let choice = root.appending(path: "Favorite.png")
+    try png.write(to: choice)
+    try await store.choose(choice, for: game)
+    try fm.removeItem(at: choice)
+    do {
+      try await store.choose(unknown, for: game)
+      fail("Invalid custom image accepted")
+    } catch is CocoaError {}
+    // The migration must touch only old cache entries and be safe to repeat.
+    let legacy = [
+      "box-NUS-CZLE-USA.png", "label-NUS-NSME-USA.png", "Flashcart/CZLE.png",
+      "Collections/example/Cover.png", "Libretro/Game.png", "Fingerprints/example.json",
+    ]
+    for name in legacy {
+      let url = cache.appending(path: name)
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try png.write(to: url)
+    }
+    let unrelated = cache.appending(path: "keep.png")
+    try png.write(to: unrelated)
+    await store.clearPreviousDownloads()
+    await store.clearPreviousDownloads()
+    for name in legacy { check(!fm.fileExists(atPath: cache.appending(path: name).path)) }
+    check(try Data(contentsOf: unrelated) == png)
+    check(try Data(contentsOf: beside) == png)
+    check(await offline.thumbnail(for: game)?.source == .custom)
+    check(await offline.thumbnail(for: copy)?.source == .flashcart(front))
+    try await offline.reset(game)
+    check(await store.thumbnail(for: game)?.source == .flashcart(front))
+    try await store.choose(beside, for: unknown)
+    check(await offline.thumbnail(for: unknown)?.source == .custom)
+    try await offline.reset(unknown)
+    check(await store.thumbnail(for: unknown) == nil)
+    // A late response must leave a newly chosen cover in place.
+    let race = CoverArt(custom: custom, cache: root.appending(path: "Empty"), index: index) { _ in
+      try png.write(to: choice)
+      try await store.choose(choice, for: game)
+      return png
+    }
+    check(try await race.fetch(game) == [game])
+    check(await race.thumbnail(for: game)?.source == .custom)
+    check(try Data(contentsOf: game) == header("CZLE"))
+    let broken = CoverArt(custom: custom, cache: root.appending(path: "Invalid"), index: index) {
+      _ in
+      Data("Not an image".utf8)
+    }
+    check(try await broken.fetch(game).isEmpty)
+    do {
+      _ = try await broken.fetch(copy)
+      fail("Invalid downloaded image accepted")
+    } catch is CocoaError {}
+    check(await broken.thumbnail(for: copy) == nil)
+    check(try await broken.fetch(copy).isEmpty)
+
+    // Replacing the cartridge at the same path cannot reuse its old match.
+    var replacement = header("XXXX")
+    replacement.append(Data(repeating: 0, count: 4))
+    try replacement.write(to: copy, options: .atomic)
+    check(await store.thumbnail(for: copy) == nil)
+    check(try await store.fetch(copy).isEmpty)
+    print(
+      "Passed n64-tools covers, cartridge headers, archives, cache migration and manual overrides.")
+  }
+
+  static func windowTests() {
+    // Desktop coordinates can be negative. Titles and toolbars are outside the game content.
+    let frame = CGRect(x: 140, y: 60, width: 1024, height: 608)
+    let content = CGSize(width: 1024, height: 576)
+    for visible in [
+      CGRect(x: 0, y: 0, width: 1280, height: 690),
+      CGRect(x: -600, y: 48, width: 600, height: 970),
+      CGRect(x: 0, y: -430, width: 1280, height: 430),
+      CGRect(x: 1910, y: 80, width: 800, height: 520),
+      CGRect(x: 0, y: 0, width: 3440, height: 1376),
+    ] {
+      let resized = WindowFit.fittedFrame(
+        frame, content: content, visible: visible, preserveAspect: false)
+      check(visible.contains(resized))
+      check(resized.width == min(frame.width, visible.width))
+      check(resized.height == min(frame.height, visible.height))
+      let player = WindowFit.fittedFrame(
+        frame, content: content, visible: visible, preserveAspect: true)
+      check(visible.contains(player))
+      check(abs(player.width * 9 / 16 - (player.height - 32)) < 1)
+      if visible.contains(frame) { check(player == frame && resized == frame) }
+      check(
+        WindowFit.fittedFrame(
+          player, content: CGSize(width: player.width, height: player.height - 32),
+          visible: visible, preserveAspect: true) == player)
+    }
+    let ntsc = WindowFit.fittedFrame(
+      CGRect(x: 140, y: 60, width: 640, height: 512),
+      content: CGSize(width: 640, height: 480),
+      visible: CGRect(x: 0, y: 0, width: 1280, height: 392), preserveAspect: true)
+    check(ntsc.size == CGSize(width: 480, height: 392))
+    print("Passed scaled, portrait, short and ultrawide window checks.")
+  }
+
+  static func libraryLayoutTests() {
+    // Sweep through column boundaries, including fractional widths on a Retina display.
+    for width in stride(from: CGFloat(300), through: 5120, by: 0.5) {
+      let pane = CGSize(width: width, height: 640)
+      var lastTile: CGFloat = 0
+      var lastThumbnail: CGFloat = 0
+      for size in [LibraryItemSize.small, .medium, .large, .extraLarge] {
+        let grid = LibraryLayout(viewport: pane, size: size, list: false)
+        let list = LibraryLayout(viewport: pane, size: size, list: true)
+        check(grid.columns >= 1 && list.columns == 1)
+        check(grid.maxWidth + 2 * grid.inset <= width + 0.001)
+        let gutters = CGFloat(grid.columns - 1) * grid.gap
+        let tile = (grid.maxWidth - gutters) / CGFloat(grid.columns)
+        check(tile > lastTile && list.thumbnailWidth > lastThumbnail)
+        check(list.thumbnailWidth + 2 * list.inset + 150 < width)
+        lastTile = tile
+        lastThumbnail = list.thumbnailWidth
+      }
+    }
+
+    func automatic(_ width: CGFloat, _ height: CGFloat, list: Bool = false) -> LibraryLayout {
+      LibraryLayout(viewport: CGSize(width: width, height: height), size: .automatic, list: list)
+    }
+    check(automatic(0, 0).columns == 1)
+    check(automatic(300, 260).columns == 2)
+    check(automatic(400, 1200).columns == 2)
+    let desktop = automatic(1440, 900)
+    check(desktop.scale > automatic(800, 600).scale)
+    check(automatic(1440, 320).columns > desktop.columns)
+    check(automatic(3440, 1440).columns > desktop.columns)
+    check(
+      automatic(1440, 320, list: true).thumbnailWidth
+        < automatic(1440, 900, list: true).thumbnailWidth)
+    check(
+      automatic(5120, 2880, list: true).thumbnailWidth
+        == automatic(3440, 1440, list: true).thumbnailWidth)
+    print("Passed automatic and manual library sizing checks for grid and list.")
+  }
+
+  static func mappingTests() throws {
+    let pad = GCController.withExtendedGamepad().extendedGamepad!
+    let defaults = PadLayout()
+    let source = PadSource(extended: pad)
+    let mapper = PadMapper(defaults, source: source)
+    check(PadInput.allCases.filter { defaults.owner(of: $0) == nil } == [.leftClick, .rightClick])
+    for (input, expected) in [
+      (PadInput.south, 7), (.west, 6), (.east, 8), (.north, 11), (.menu, 4),
+      (.leftTrigger, 5), (.rightTrigger, 5), (.leftShoulder, 13), (.rightShoulder, 12),
+    ] {
+      guard let button = input.button(on: pad) else { fail("Missing \(input)") }
+      button.setValue(1)
+      check(mapper.read() == UInt32(1 << expected))
+      button.setValue(0)
+    }
+    pad.dpad.setValueForXAxis(1, yAxis: -1)
+    pad.rightThumbstick.setValueForXAxis(-0.5, yAxis: 0.5)
+    check(mapper.read() == 0x0a05)
+    pad.dpad.setValueForXAxis(0, yAxis: 0)
+    pad.rightThumbstick.setValueForXAxis(0.49, yAxis: -0.49)
+    check(mapper.read() == 0)
+    var custom = defaults
+    custom.threshold = 40
+    check(PadMapper(custom, source: source).read() == 0x0500)
+    custom.rightStick = true
+    custom.invertX = true
+    custom.invertY = true
+    custom.sensitivity = 50
+    custom.deadzone = 20
+    pad.rightThumbstick.setValueForXAxis(0.2, yAxis: 0)
+    check(PadMapper(custom, source: source).read() == 0)
+    pad.rightThumbstick.setValueForXAxis(1, yAxis: 0)
+    pad.leftThumbstick.setValueForXAxis(0, yAxis: -1)
+    check(PadMapper(custom, source: source).read() == 0x00d5_0400)
+    pad.rightThumbstick.setValueForXAxis(0, yAxis: -1)
+    check(PadMapper(custom, source: source).read() == 0x2b00_0400)
+    pad.rightThumbstick.setValueForXAxis(0, yAxis: 0)
+    pad.leftThumbstick.setValueForXAxis(0, yAxis: 0)
+    custom = custom.assigning([.rightTrigger], to: .a)
+    check(custom[.z] == [.leftTrigger, .south] && custom[.a] == [.rightTrigger])
+    pad.rightTrigger.setValue(1)
+    check(PadMapper(custom, source: source).read() == 0x0080)
+    pad.buttonA.setValue(1)
+    check(PadMapper(custom, source: source).read() == 0x00a0)
+    custom = custom.assigning([nil, .south], to: .z)
+    check(custom[.z] == [.south])
+    custom = custom.assigning([.rightTrigger, .west], to: .a)
+    check(custom[.b].isEmpty && custom[.a] == [.rightTrigger, .west])
+    custom = custom.assigning([.west, .west], to: .a)
+    check(custom[.a] == [.rightTrigger, .west])
+    custom = custom.assigning([.menu], to: .shortcuts)
+    check(custom[.start] == [.options])
+    pad.buttonMenu.setValue(1)
+    check(PadMapper(custom, source: source).read() == 0x80a0)
+
+    let twin = defaults.assigning([.south, .west], to: .z)
+    check(twin[.a] == [.leftTrigger] && twin[.b] == [.rightTrigger])
+    check(twin.assigning([.leftTrigger, .rightTrigger], to: .z) == defaults)
+    let shifted = defaults.assigning([.west, .south], to: .a)
+    check(shifted[.b].isEmpty && shifted[.a] == [.west, .south])
+    check(shifted.assigning([nil, nil], to: .a)[.a].isEmpty)
+    var recorder = PadRecorder()
+    check(recorder.sample([.east]) == nil && recorder.sample([.east]) == nil)
+    check(recorder.sample([.east, .west]) == .west)
+    check(recorder.sample([]) == nil && recorder.sample([.north, .south]) == nil)
+    check(recorder.sample([]) == nil && recorder.sample([.east]) == .east)
+
+    var legacy = PlaySettings()
+    legacy.swapAB = true
+    legacy.deadzone = 22
+    let data = try JSONEncoder().encode(legacy)
+    check(!String(decoding: data, as: UTF8.self).contains("layouts"))
+    var settings = try JSONDecoder().decode(PlaySettings.self, from: data)
+    check(settings[player: 0][.a] == [.west] && settings[player: 3].deadzone == 22)
+    settings[player: 0] = defaults
+    settings[player: 2] = custom
+    settings.players = 4
+    settings.keyboardOnly = true
+    settings.rumble = false
+    settings.upscale = 8
+    settings.resetGameplayAndDisplay()
+    check(
+      settings.upscale == 2 && settings.players == 4 && settings.keyboardOnly && !settings.rumble)
+    let restored = try JSONDecoder().decode(PlaySettings.self, from: JSONEncoder().encode(settings))
+    check(restored == settings)
+    check(restored[player: 0] == defaults && restored[player: 1][.b] == [.south])
+    check(restored[player: 2] == custom && restored[player: 3].deadzone == 22)
+  }
+
+  @MainActor static func controllerTests() throws {
+    // Exercise the same element discovery and conversion used for hardware.
+    var down: Set<String> = []
+    var c: (Float, Float) = (0, 0)
+    var d: (Float, Float) = (0, 0)
+    var stick: (Float, Float) = (0, 0)
+    func key(_ label: String) -> PadButton {
+      PadButton(aliases: [label], pressed: { down.contains(label) })
+    }
+    let n64 = PadHardware(
+      category: "Nintendo", name: "N64 Controller",
+      buttons: [
+        "A Button", "B Button", "L Button", "R Button", "Z Button",
+        "ZR Button", "START Button", "Home Button", "Share Button",
+      ].map(key),
+      directions: [
+        PadAxes(aliases: ["C Buttons"], analog: false, read: { c }),
+        PadAxes(aliases: ["Control Stick"], read: { stick }),
+        PadAxes(aliases: ["Direction Pad"], analog: false, read: { d }),
+      ])
+    guard let source = PadSource(n64) else { fail("Missing N64 pad") }
+    check(source.family == .n64 && !source.dualStick && !source.digitalOnly)
+    let original = PadLayout.automatic(for: source)
+    let reader = PadMapper(original, source: source)
+    for (label, bit) in [
+      ("A Button", 7), ("B Button", 6), ("START Button", 4), ("L Button", 13),
+      ("R Button", 12), ("Z Button", 5), ("ZR Button", 15),
+    ] {
+      down = [label]
+      check(reader.read() == UInt32(1 << bit))
+    }
+    down = ["Home Button", "Share Button"]
+    check(reader.read() == 0)
+    for (x, y, bit) in [(1, 0, 0), (-1, 0, 1), (0, -1, 2), (0, 1, 3)] {
+      c = (Float(x), Float(y))
+      d = (0, 0)
+      check(reader.read() == 1 << (bit + 8))
+      d = c
+      c = (0, 0)
+      check(reader.read() == 1 << bit)
+    }
+    d = (1, 0)
+    c = (-1, 1)
+    stick = (-1, 0)
+    down = ["Z Button", "A Button"]
+    check(reader.read() == 0x00ab_0aa1)
+    var independent = n64
+    independent.directions[0].pressed = { $0 == .stickLeft || $0 == .stickRight }
+    down = []
+    d = (0, 0)
+    stick = (0, 0)
+    check(PadMapper(original, source: PadSource(independent)!).read() == 0x0300)
+    var discrete = n64
+    discrete.directions.removeFirst()
+    discrete.buttons += ["C Up", "C Down", "C Left", "C Right"].map(key)
+    down = ["C Down"]
+    stick = (0, 0)
+    d = (0, 0)
+    guard let alternative = PadSource(discrete) else { fail("Missing discrete C controls") }
+    check(PadMapper(original, source: alternative).read() == 1 << 10)
+
+    let names = [
+      "Button A", "Button B", "Button X", "Button Y", "Button Menu",
+      "Button Options", "Left Trigger", "Right Trigger", "Left Shoulder", "Right Shoulder",
+    ]
+    var full = PadHardware(
+      category: "Xbox One", name: "Xbox Wireless Controller",
+      buttons: names.map(key),
+      directions: [
+        PadAxes(aliases: ["Left Thumbstick"], read: { stick }),
+        PadAxes(aliases: ["Right Thumbstick"], read: { c }),
+        PadAxes(aliases: ["Direction Pad"], analog: false, read: { d }),
+      ])
+    let xbox = PadSource(full)!
+    check(xbox.family == .xbox && xbox.dualStick)
+    check(PadLayout.automatic(for: xbox)[.b] == [.east])
+    c = (1, -1)
+    down = ["Button B"]
+    check(PadMapper(.automatic(for: xbox), source: xbox).read() == 0x0540)
+    full.category = "DualSense"
+    full.name = "Wireless Controller"
+    let sony = PadSource(full)!
+    check(sony.family == .playStation && PadLayout.automatic(for: sony)[.b] == [.west])
+    full.category = "Switch Pro Controller"
+    full.name = "Pro Controller"
+    let pro = PadSource(full)!
+    check(pro.family == .nintendo && PadLayout.automatic(for: pro)[.a] == [.east])
+    full.name = "8BitDo Pro 2"
+    full.buttons[0].symbol = "a.circle"
+    full.buttons[1].symbol = "b.circle"
+    let eight = PadSource(full)!
+    check(eight.family == .eightBitDo && PadLayout.automatic(for: eight)[.a] == [.south])
+    for pad in [source, xbox, sony, pro, eight] {
+      let layout = PadLayout.automatic(for: pad)
+      let inputs = PadAction.allCases.flatMap { layout[$0] }
+      check(Set(inputs).count == inputs.count)
+      check(Set(inputs).isSubset(of: pad.available))
+      check(PadAction.allCases.allSatisfy { !layout[$0].isEmpty })
+    }
+
+    var compact = full
+    compact.name = "SNES Controller"
+    compact.directions.removeFirst(2)
+    let retro = PadSource(compact)!
+    var digital = PadLayout.automatic(for: retro)
+    down = []
+    d = (1, -1)
+    check(retro.digitalOnly && PadMapper(digital, source: retro).read() == 0xba46_0000)
+    digital.dpadAsStick = false
+    check(PadMapper(digital, source: retro).read() == 0x0005)
+    compact.buttons = [key("Home Button")]
+    check(PadSource(compact) == nil)
+
+    let first = GCController.withExtendedGamepad()
+    let second = GCController.withExtendedGamepad()
+    let third = GCController.withExtendedGamepad()
+    let pads = GamePads()
+    var connects: [Int] = []
+    var disconnects: [Int] = []
+    pads.onConnect = { i, _ in connects.append(i) }
+    pads.onDisconnect = { disconnects.append($0) }
+    pads.attach([(first, xbox), (second, sony), (third, xbox)])
+    let primary = pads.devices[0]!
+    let duplicate = pads.devices[2]!
+    check(primary.slot == 0 && duplicate.slot == 1)
+    pads.attach([(second, sony), (third, xbox)])
+    check(pads.devices[0] == nil && pads.devices[2]?.slot == 1)
+    pads.attach([(third, xbox), (second, sony), (first, xbox)])
+    check(pads.devices[0]?.slot == 0 && pads.ports[2] === third)
+    check(connects == [0, 1, 2, 0] && disconnects == [0])
+    var settings = PlaySettings()
+    let device = PadDevice(source, slot: 0)
+    var custom = settings.layout(for: primary, port: 0)
+    custom.swapAB()
+    custom.rumbleEnabled = false
+    custom.sensitivity = 73
+    settings.save(custom, for: primary, port: 0)
+    check(settings.layout(for: duplicate, port: 2) != custom)
+    check(settings.layout(for: primary, port: 3) == custom)
+    check(settings.layout(for: device, port: 0) == original)
+    settings[profiles: duplicate].add("Second controller", layout: PadLayout(), slot: 1)
+    settings[profiles: primary].add("Another", layout: PadLayout(), slot: 0)
+    let saved = settings[profiles: primary].profiles.first!
+    settings[profiles: primary].selections[0] = .saved(saved.id)
+    settings.resetGameplayAndDisplay()
+    let data = try JSONEncoder().encode(settings)
+    let loaded = try JSONDecoder().decode(PlaySettings.self, from: data)
+    check(loaded == settings && loaded.layout(for: primary, port: 1) == custom)
+    check(loaded.forPlayer().layout(for: primary, port: 0) == custom)
+    check(loaded.forPlayer()[profiles: primary].profiles.count == 2)
+    check(loaded.forPlayer()[profiles: primary].profiles.allSatisfy { $0.name.isEmpty })
+    let remaining = loaded.forPlayer(discoveryOrder: [duplicate])
+    check(remaining.layout(for: primary, port: 0) == PadLayout())
+    check(remaining.layout(for: duplicate, port: 1) == custom)
+    settings[profiles: primary].remove(saved)
+    check(settings.selection(primary, port: 0) == .automatic)
+    settings[player: 1] = custom
+    check(settings.layout(for: PadDevice(sony, slot: 0), port: 1) == custom)
+    check(settings.layout(for: device, port: 1) == original)
+    print("Passed native N64, extended gamepad, symbol, duplicate controller and profile tests.")
   }
 
   static func rendererTests() {
@@ -125,11 +588,15 @@ enum Tests {
       check((clean["VK_LOADER_SEARCH_ONLY_IN_BUNDLE"] == "1") == (renderer == .kosmickrisp))
       // Only a diagnostic launch may force the copy path for comparisons.
       check(clean["PARALLEL_RDP_ALLOW_EXTERNAL_HOST"] == nil)
-      let timers = ["PARALLEL_RDP_BENCH": "9", "CARTELLO_GPU_TIMERS": "2",
-        "CARTELLO_DIAGNOSTICS": "1", "CARTELLO_TEST_DATA": "/test"]
+      let timers = [
+        "PARALLEL_RDP_BENCH": "9", "CARTELLO_GPU_TIMERS": "2",
+        "CARTELLO_DIAGNOSTICS": "1", "CARTELLO_TEST_DATA": "/test",
+      ]
       check(renderer.environment(["PARALLEL_RDP_BENCH": "2"])["PARALLEL_RDP_BENCH"] == nil)
       #if CARTELLO_PROFILE
-        check(renderer.environment(timers)["PARALLEL_RDP_BENCH"] == (renderer == .kosmickrisp ? "2" : nil))
+        check(
+          renderer.environment(timers)["PARALLEL_RDP_BENCH"]
+            == (renderer == .kosmickrisp ? "2" : nil))
       #else
         check(renderer.environment(timers)["PARALLEL_RDP_BENCH"] == nil)
       #endif

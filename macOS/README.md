@@ -1,6 +1,6 @@
 # Cartello on macOS 27+
 
-[Play](#run-and-play) · [Controllers](#controllers) · [Saves](#library-and-saves) · [Build](#build) · [Troubleshooting](#troubleshooting) · [Verify](#verify) · [Package](#package-the-public-app)
+[Play](#run-and-play) · [Covers](#game-covers) · [Controllers](#controllers) · [Saves](#library-and-saves) · [Build](#build) · [Troubleshooting](#troubleshooting) · [Verify](#verify) · [Package](#package-the-public-app)
 
 ## Run and play
 
@@ -14,7 +14,7 @@ Open **Cartello.app** on an Apple silicon Mac. If you built it locally, the publ
 | Show All Games, Recently Played, Favorites or Controllers | ⌘1, ⌘2, ⌘3 or ⌘4 |
 | Open Settings | ⌘, |
 
-You can also drag files or folders into the library. Cartello checks the cartridge header of Z64, V64, N64 and BIN files. It checks ZIP and 7Z contents at launch. For cover art, put a JPEG, PNG or HEIC image beside the game with the same base name, such as `Demo.z64` and `Demo.jpg`.
+You can also drag files or folders into the library. Cartello checks the cartridge header of Z64, V64, N64 and BIN files. The player also accepts ZIP and 7Z archives.
 
 Cartello remembers each file’s location. **Show in Finder** reveals the original. **Remove from Library** removes only the entry and leaves the game and its saves on disk.
 
@@ -30,6 +30,26 @@ Cartello remembers each file’s location. **Show in Finder** reveals the origin
 
 Resume after requesting a save or load while paused so the player can process it. Settings apply on the next launch. The defaults are 2× internal resolution and vertical sync. Enable rewind in **Settings → Gameplay** before starting a game.
 
+## Game covers
+
+Cartello uses [n64-tools N64 Flashcart Menu Metadata](https://github.com/n64-tools/n64-flashcart-menu-metadata) as its only automatic artwork source. It reads the four-character code from the cartridge header, including the region. Renaming a game has no effect. For ZIP or 7Z archives, Cartello checks the first supported cartridge. Games that reuse a product code may share a cover.
+
+Cartello checks for an exact regional front first, then a shared front in the same game's parent directory. If neither exists or the image is unavailable, both grid and list show the Cartello cartridge from the welcome banner. The library ignores nearby images and external artwork collections.
+
+**Right-click a game → Change Cover…** to choose a PNG, JPEG, HEIC, WebP or TIFF image. Your choice takes priority and stays with the game’s file location. **Reset Cover** removes only the custom thumbnail and restores the automatic cover or cartridge. The original image stays untouched.
+
+**Settings → Library → Download covers automatically** is on by default. Cartello requests individual static PNG files on GitHub by cartridge code, which can reveal the game being requested. Your ROMs, filenames and local paths stay on this Mac. Downloads need no account or API key and pause in Low Data Mode. The library clears obsolete cover caches on upgrade and keeps newly downloaded thumbnails available offline.
+
+## Window size and display scaling
+
+**Automatic** is the default library item size. It adjusts the grid columns, cover and cartridge sizes, text and spacing to the width and height available in the library. Resizing the window or hiding the sidebar updates the layout immediately.
+
+Use the sliders button next to Grid and List or choose **View → Library Item Size**. Select **Small**, **Medium**, **Large** or **Extra Large** to set a preferred size. Cartello remembers your choice across launches and uses it in both views. You can also change it in **Settings → Library → Item size**. Choose **Automatic** to restore adaptive sizing.
+
+The library and Settings use the usable desktop area in macOS points. With **Larger Text**, you can resize either window or hide the library sidebar. In a narrow library, open **Game controls** (the ellipsis next to Stop) for playback and save-state actions. In Controllers, the player and page selectors stay at the top while the controls scroll. The button editor keeps Save and Cancel visible.
+
+If a window is too large after a display change, Cartello fits it to the available desktop. The game window keeps its proportions. **Internal resolution** affects game rendering independently of the macOS display scale.
+
 ## Graphics
 
 **KosmicKrisp is the only graphics driver in the public Mac app.** ParaLLEl-RDP runs through the bundled Vulkan loader and Mesa KosmicKrisp on Metal 4. No system Vulkan SDK or renderer selection is needed. If the bundled driver fails to initialize, Cartello reports the error and stops the player.
@@ -40,24 +60,58 @@ In the library, **Game → Copy Graphics Details** copies the driver, API versio
 
 ## Controllers
 
-Pair an extended gamepad in macOS Bluetooth settings or connect it via USB. Open **Controllers** to check button presses, test the sticks and adjust the dead zone. The player uses Apple's GameController framework for up to four controllers and Core Haptics for Rumble Pak output where supported.
+Open **Controllers** (⌘4) and select a player. Pair a controller in **System Settings → Bluetooth** or use a supported USB connection. Cartello reads the controls macOS exposes through GameController. The illustration shows the N64 inputs a game receives. Edits are saved on this Mac and apply to the next game.
 
-The first gamepad shares player one with the keyboard. Reserve player one for the keyboard to start gamepads at player two. The number of emulated ports is set at launch. Raise **Minimum players** in advance if more people will join during play. A disconnected controller leaves its port available without renumbering the remaining players.
+### Automatic controller layouts
+
+Cartello selects a layout when you connect a controller, including during a game. The labels and symbols come from macOS where available. Some third-party controllers identify themselves as Xbox or Switch gamepads. Changing connection modes can select a different profile.
+
+| Controller reported to Cartello | N64 A / B | C buttons | N64 Z | Shortcut |
+| --- | --- | --- | --- | --- |
+| Switch Online Nintendo 64 | A / B | Four yellow C buttons | Rear Z | ZR |
+| PlayStation DualShock or DualSense | Cross / Square | Right stick, Triangle for up and Circle for right | L2 or R2 | Options input reported by macOS |
+| Xbox | A / B | Right stick, top and left face buttons for up and left | LT or RT | View |
+| Nintendo Switch and 8BitDo dual-stick gamepads | Printed A / B where identified | Right stick and spare face buttons | Either trigger | Minus or Options |
+| Other extended gamepads | Bottom / left face buttons | Right stick and spare face buttons | Either trigger | Options or an available stick click |
+
+For the Switch Online N64 controller, the analog stick, D-pad, L, R and Start also map directly. Cartello recognizes a second direction pad or four separate C inputs. On supported digital-only controllers, **Sticks** switches the D-pad between analog movement and N64 D-pad input. A controller with fewer inputs may leave actions unassigned. A warning beside a binding means the current controller or stick mode cannot use it.
+
+### Controller profiles
+
+- **Automatic** uses the detected layout. Editing it creates a **Custom** profile and preserves the automatic preset. Use the menu below the controller name to switch, create, rename or delete profiles. A new profile starts as a copy of the current controls. The selection follows the model when it moves to another player.
+- **Identical controllers** share the model’s profile list and have separate numbered selections. macOS does not provide a reliable serial number through GameController. If identical controllers reconnect in a different order, press a button to identify each player, then select the appropriate profile.
+- **Offline editing** saves a player layout for a dual-stick controller. An existing customized player layout takes precedence until you select Automatic or a saved profile for that model. The original A/B swap and dead zone preferences carry over to modern gamepads.
+- **Options** lets you disable rumble for a profile on a controller with haptics. The global rumble switch takes precedence.
+
+### Map a gamepad
+
+1. In **Buttons**, click a control on the illustration or a row in the list. The Z trigger is behind the center grip.
+2. Press a gamepad button or choose an input from the **Primary** menu. For a second binding, use **Alternate**. The gamepad icon beside each menu starts listening for that input. Choose **Unassigned** to remove an input.
+3. Check any other actions listed before clicking **Save**. Assigning an occupied input trades it for the one it replaces. If the slot was empty, the input moves to the new action. **Cancel** keeps the original layout.
+
+Use the **…** menu to swap A and B, copy another player's layout, or return to Automatic. Restoring display and gameplay defaults leaves controller layouts intact.
+
+- **Sticks** lets you choose which stick moves the character, invert either axis, adjust sensitivity and set the dead zone. Increase the dead zone if the stick drifts at rest. The other stick supplies four directional inputs. Its threshold sets how far you move it to press a button.
+- **Options** controls rumble, keyboard reservation and the minimum player count for all layouts. The first gamepad normally shares Player 1 with the keyboard. Reserve Player 1 for the keyboard to start gamepads at Player 2. Raise **Minimum players** before launch to leave ports open for late arrivals. Disconnecting a gamepad during play leaves the others on their current ports.
+
+### Keyboard and shortcuts
+
+The keyboard icon in the toolbar opens the keyboard and gamepad shortcut guide. Keyboard bindings stay fixed. The table shows the generic dual-stick layout.
 
 | N64 | Gamepad | Keyboard |
 | --- | --- | --- |
 | Analog stick | Left stick | Arrow keys |
 | D-pad | D-pad | W A S D |
 | A / B | Bottom / left face buttons | Left Shift / Left Control |
-| C buttons | Right stick | I J K L |
+| C buttons | Right stick, plus top face for up and right face for right | I J K L |
 | L / R | Shoulder buttons | X / C |
 | Z | Either trigger | Z |
 | Start | Menu | Return |
-| Change Pak | Hold Options and press the button mapped to N64 B | Comma |
+| Change Pak | Hold the shortcut button and press N64 B | Comma |
 
-Games generally start with a Controller Pak. For games that support rumble, enable **Rumble on supported gamepads** before launching, then switch to the Rumble Pak. **Swap A and B** changes which face button supplies N64 B.
+Games generally start with a Controller Pak. For games that support rumble, enable **Rumble on supported gamepads** before launching, then switch to the Rumble Pak.
 
-On controllers with an Options button, hold it and press **L** to save, **R** to load, **Z** to toggle fast forward, or **Start** to stop the game. These names refer to the N64 inputs in the table.
+Hold the **Shortcut Button** shown under **Buttons → Shortcuts** and press **L** to save, **R** to load, **Z** to toggle fast forward, **C Left** to rewind when enabled, or **Start** to stop. These combinations follow your N64 mappings. If your controller lacks Options, choose another input under **Buttons → Shortcuts**.
 
 ## Library and saves
 
@@ -66,6 +120,8 @@ The public, internal and profiling apps share library and save data. Avoid runni
 | Data | Default location |
 | --- | --- |
 | Game locations, favorites and play history | `~/Library/Application Support/Cartello/Library.json` |
+| Custom cover thumbnails | `~/Library/Application Support/Cartello/Covers/` |
+| Downloaded n64-tools thumbnails | `~/Library/Caches/Cartello/Covers/` |
 | In-game saves and Controller Paks | `~/Library/Application Support/Cartello/saves/` |
 | Emulator save states | `~/Library/Application Support/Cartello/states/` |
 | KosmicKrisp pipeline cache | `~/Library/Caches/Cartello/kosmickrisp-pipelines.bin` |

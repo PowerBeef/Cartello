@@ -236,7 +236,7 @@ final class Library {
       return
     }
     do {
-      var options = settings
+      var options = settings.forPlayer(discoveryOrder: pads.discoveryOrder)
       let connected = pads.ports.lastIndex(where: { $0 != nil }).map { $0 + 1 } ?? 1
       options.players = max(settings.players, connected)
       let json = String(decoding: try JSONEncoder().encode(options), as: UTF8.self)

@@ -46,7 +46,7 @@ if [[ ${1:-} == benchmark ]]; then
 fi
 if [[ ${1:-} == test ]]; then
     cargo test --locked --release --lib "${features[@]}"
-    "${swift[@]}" macOS/Shared/*.swift macOS/App/Library.swift macOS/Tests/*.swift -o "$out/MacTests"
+    "${swift[@]}" macOS/Shared/*.swift macOS/App/{Library,LibraryLayout,FlashcartCatalog,CoverArt}.swift macOS/Tests/*.swift -o "$out/MacTests"
     "$out/MacTests"
     exit
 fi
@@ -114,6 +114,9 @@ if [[ ${1:-} != swift ]]; then
     done
     iconutil --convert icns "$icon" -o "$resources/Cartello.icns"
 fi
+cp macOS/App/Controller.svg "$resources/"
+cp macOS/Covers/FrontCovers.json "$resources/"
+cp macOS/Covers/CoverCredits.txt "$resources/Licenses/"
 cp macOS/Info.plist "$contents/"
 version=$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
