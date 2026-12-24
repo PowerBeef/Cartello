@@ -389,7 +389,7 @@ impl Device {
             // Apple silicon stores the emulated big-endian words little-endian.
             byte_swap: 3,
             cpu: cpu::Cpu {
-                interlock: cpu::Interlock::None,
+                interlock: cpu::Interlock::default(),
                 fetch: cache::Fetch::default(),
                 cop0: cop0::Cop0 {
                     wired_delay: 0,
@@ -512,6 +512,7 @@ impl Device {
                     tag: 0,
                     words: [0; 8],
                     instruction: [cop0::reserved; 8],
+                    dependencies: Default::default(),
                 }; 512],
                 dcache: [cache::DCache {
                     valid: false,

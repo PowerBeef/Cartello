@@ -41,6 +41,7 @@ pub struct Audio {
     pub gain: f32,
     pub frequency_ratio: f64,
     pub starvation_count: u64,
+    pub fields_to_hold: u8,
     pub primary_buffer: Vec<i16>,
     pub silence_buffer: Vec<u8>,
 }

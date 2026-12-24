@@ -39,6 +39,8 @@ pub fn reset_game_audio(device: &mut device::Device) {
 }
 
 fn reset_stream(audio: &mut ui::Audio) {
+    audio.primary_buffer.clear();
+    audio.fields_to_hold = 1;
     unsafe {
         sdl3_sys::audio::SDL_ClearAudioStream(audio.audio_stream);
         sdl3_sys::audio::SDL_SetAudioStreamFrequencyRatio(audio.audio_stream, 1.0);
@@ -47,6 +49,7 @@ fn reset_stream(audio: &mut ui::Audio) {
 }
 
 pub fn init_game_audio(device: &mut device::Device) {
+    device.ui.audio.fields_to_hold = 1;
     device.ui.audio.frequency_ratio = 1.0;
     let game_audio_spec = sdl3_sys::audio::SDL_AudioSpec {
         format: sdl3_sys::audio::SDL_AUDIO_S16LE,
@@ -80,6 +83,7 @@ pub fn close(ui: &mut ui::Ui) {
 }
 
 pub fn close_game_audio(ui: &mut ui::Ui) {
+    ui.audio.primary_buffer.clear();
     unsafe {
         if !ui.audio.audio_stream.is_null() {
             sdl3_sys::audio::SDL_DestroyAudioStream(ui.audio.audio_stream);
@@ -126,28 +130,69 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
         return;
     }
 
-    let frame_time = device::vi::frame_time(device);
-    let audio = &mut device.ui.audio;
-    audio.primary_buffer.resize(length as usize / 2, 0);
-    let primary_buffer = &mut audio.primary_buffer;
-    let mut i = 0;
-    while i < length as usize / 2 {
-        // Left channel
-        primary_buffer[i] = *device.rdram.mem.get(dram_addr + (i * 2) + 2).unwrap_or(&0) as i16
-            | ((*device.rdram.mem.get(dram_addr + (i * 2) + 3).unwrap_or(&0) as i16) << 8);
-
-        // Right channel
-        primary_buffer[i + 1] = *device.rdram.mem.get(dram_addr + (i * 2)).unwrap_or(&0) as i16
-            | ((*device.rdram.mem.get(dram_addr + (i * 2) + 1).unwrap_or(&0) as i16) << 8);
-        i += 2;
+    append_samples(
+        &mut device.ui.audio.primary_buffer,
+        &device.rdram.mem,
+        dram_addr,
+        length as usize,
+    );
+    if device.online() {
+        flush(device);
     }
+}
 
+fn append_samples(out: &mut Vec<i16>, rdram: &[u8], address: usize, length: usize) {
+    // Each native RDRAM word holds right then left in little-endian byte order.
+    // AI addresses and lengths are aligned. Unmapped words read as silence.
+    let source = rdram.get(address..).unwrap_or_default();
+    let words = source[..source.len().min(length)].chunks_exact(BYTES_PER_FRAME);
+    let samples = length / BYTES_PER_FRAME * 2;
+    let end = out.len() + samples;
+    out.reserve(samples);
+    for word in words {
+        out.push(i16::from_le_bytes([word[2], word[3]]));
+        out.push(i16::from_le_bytes([word[0], word[1]]));
+    }
+    out.resize(end, 0);
+}
+
+// Hold the first audio-bearing field after opening or seeking. The next
+// field can stall on first presentation. Prime with real game samples.
+fn ready_to_submit(audio: &mut ui::Audio) -> bool {
+    if audio.primary_buffer.is_empty() {
+        return false;
+    }
+    if audio.fields_to_hold > 0 {
+        audio.fields_to_hold -= 1;
+        return false;
+    }
+    true
+}
+
+pub fn finish_field(device: &mut device::Device) {
+    if ready_to_submit(&mut device.ui.audio) {
+        flush(device);
+    }
+}
+
+// Netplay and DAC rate changes submit immediately, even during priming.
+pub fn flush(device: &mut device::Device) {
+    if device.ui.audio.primary_buffer.is_empty() {
+        return;
+    }
+    let frame_time = device::vi::frame_time(device);
+    let fast_forward = !device.ui.speed_limiter.enabled && !device.online();
+    let audio = &mut device.ui.audio;
+    // Fast-forward repeatedly replaces a stale backlog. Give each replacement
+    // a full recovery reserve plus the current field, never a tiny DMA tail.
+    audio.fields_to_hold = if fast_forward { TARGET_FRAMES as u8 } else { 0 };
     queue_audio(
         audio,
         device.ai.freq,
         frame_time,
         device.ui.speed_limiter.enabled,
     );
+    audio.primary_buffer.clear();
 }
 
 fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_limited: bool) {
@@ -229,4 +274,35 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
         }
         sdl3_sys::audio::SDL_UnlockAudioStream(stream);
     }
+}
+
+#[test]
+fn partial_transfers_append_stereo_frames_in_order() {
+    let source = [1, 2, 3, 4, 0, 128, 255, 255, 0, 0, 1, 0, 2, 0, 3, 0];
+    let mut split = Vec::new();
+    append_samples(&mut split, &source, 0, 8);
+    append_samples(&mut split, &source, 8, 8);
+    assert_eq!(split, [0x403, 0x201, -1, i16::MIN, 1, 0, 3, 2]);
+    let mut whole = Vec::new();
+    append_samples(&mut whole, &source, 0, 16);
+    assert_eq!(split, whole);
+    append_samples(&mut split, &source, 16, 8);
+    assert_eq!(&split[8..], &[0; 4]);
+}
+
+#[test]
+fn priming_starts_on_real_samples_and_releases_even_a_short_tail() {
+    let mut audio = ui::Audio {
+        fields_to_hold: 1,
+        ..Default::default()
+    };
+    assert!(!ready_to_submit(&mut audio));
+    audio.primary_buffer.extend([1, 2]);
+    assert!(!ready_to_submit(&mut audio));
+    assert!(ready_to_submit(&mut audio));
+    assert_eq!(audio.primary_buffer, [1, 2]);
+    audio.fields_to_hold = TARGET_FRAMES as u8;
+    assert!(!ready_to_submit(&mut audio));
+    assert!(!ready_to_submit(&mut audio));
+    assert!(ready_to_submit(&mut audio));
 }

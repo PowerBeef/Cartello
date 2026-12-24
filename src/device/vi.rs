@@ -207,6 +207,7 @@ pub fn update_screen(device: &mut device::Device) {
             device.cpu.running = false;
             return;
         }
+        device::ai::finish_field(device);
         device.ui.speed_limiter.frame_counter += 1;
         ui::video::record_field(&mut device.ui.video);
     }

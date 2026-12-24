@@ -179,7 +179,7 @@ pub fn reset_event(device: &mut device::Device) {
     device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG] &= !device::cop0::COP0_STATUS_TS;
 
     device.cpu.cop0.regs[device::cop0::COP0_ERROREPC_REG] = device.cpu.pc;
-    device.cpu.interlock = device::cpu::Interlock::None;
+    device.cpu.interlock = device::cpu::Interlock::default();
     device.cpu.fetch = Default::default();
     device.cpu.pc = 0xffff_ffff_bfc0_0000;
     device.cpu.branch_state.state = device::cpu::State::Step;
@@ -220,7 +220,7 @@ fn exception_general(device: &mut device::Device, vector_offset: u32, stage: Fau
         device.cpu.pc = device::cpu_instructions::se32((0xBFC00200 + vector_offset) as i32);
     }
 
-    device.cpu.interlock = device::cpu::Interlock::None;
+    device.cpu.interlock = device::cpu::Interlock::default();
     device.cpu.fetch = Default::default();
     device.cpu.branch_state.state = device::cpu::State::Exception;
 

@@ -399,8 +399,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
 
     for line_index in 0..512 {
         for i in 0..8 {
-            device.memory.icache[line_index].instruction[i] =
-                device::cpu::decode_opcode(device, device.memory.icache[line_index].words[i]);
+            device::cache::decode_word(device, line_index, i);
         }
     }
 

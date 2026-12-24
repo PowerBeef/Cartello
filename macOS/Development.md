@@ -63,6 +63,12 @@ Store each image beside the manifest as an 8-bit binary P6 PPM with no comments 
 
 Use the same checkpoint and input offset for both builds. Check triangle and rectangle counts before interpreting performance changes, especially after cartridge timing edits. Collect uncapped throughput separately from real-time intervals with VSync. Report fields per second, CPU milliseconds per field, the 99th percentile interval and gaps over 25 ms. A 50 Hz game on a 60 Hz panel can still alternate presentation intervals.
 
+For CPU comparisons use the same field range and compare process CPU time per field, including helper threads. The VR4300 instruction cache holds predecoded register dependencies alongside each handler. Both are rebuilt from guest words on restore. Changes to instruction issue need the CPU register tests, timing and cycle suites, and the cross-version save fixture.
+
+For audio, use a separate real-time pass with an active output device. Muting the player leaves SDL running. `AUDIO_EMPTY` counts submissions that found no playable output, including the first submission to an empty stream and any starts after loading. It covers warmup as well as the measurement window. A single observation on a fresh stream can be normal. The counter cannot tell how long a gap lasted or prove it was audible. Compare identical startup and load sequences and investigate repeated observations in a separate trace.
+
+Offline playback collects the consumed part of each AI transfer at the field boundary. AI register reads, transfer completion and field boundaries share one cursor. After opening or loading, the first batch waits one additional field for real samples. Fast-forward batches three fields to replenish the stream when a stale backlog is discarded. Its queue counts are separate from real-time playback. Netplay retains immediate submission and suppresses replayed audio.
+
 For retained memory, repeat the same input block and reload the same state inside one process. Check each load acknowledgement and compare the last six footprint samples of each block with the first block and the tracked Vulkan heap. A fresh process on every repeat cannot show retained allocations. The direct RDRAM tracker now uses one four-byte write stamp per 32-byte sector and keeps eight-byte read resolution. The savings are 1.5 MiB for 4 MiB RDRAM or 3 MiB for 8 MiB. The fallback path keeps its page retirement logic.
 
 ## 2. Diagnose one field or stage

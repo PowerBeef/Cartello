@@ -24,75 +24,76 @@ pub struct BranchState {
     pub pc: u64,
 }
 
-// Only the immediately following instruction can stall on a register
-// result. No guest data is buffered here. See nemu64-test's CPU and COP1
-// register dependency matrices for the encoded fields checked at issue.
+// Only the next issued instruction can stall. GPRs use indices 1..31,
+// FPRs 32..63. Zero represents no dependency, including writes to r0.
 #[derive(Clone, Copy, Default)]
-pub enum Interlock {
-    #[default]
-    None,
-    Integer(u32),
-    Float(u32),
+pub struct Interlock(u8);
+
+// Decode register comparisons with the opcode. These three host-only bytes
+// per cached word are rebuilt on load, just like the instruction handler.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Dependencies {
+    inputs: [u8; 2],
+    output: Interlock,
 }
 
-impl Interlock {
+impl Dependencies {
     #[inline]
-    fn producer(opcode: u32) -> Self {
+    pub(super) fn decode(opcode: u32) -> Self {
         use device::cpu_instructions::{rs, rt};
         let op = opcode >> 26;
-        match op {
-            // Integer loads, LL/LLD and transfers from COP0.
-            26 | 27 | 32..=39 | 48 | 52 | 55 => Self::integer(rt(opcode)),
-            16 if rs(opcode) <= 1 => Self::integer(rt(opcode)),
-            // LWC1/LDC1 and computational operations, excluding compares.
-            49 | 53 => Self::Float(rt(opcode)),
-            17 if rs(opcode) >= 16 && opcode & 63 < 48 => Self::Float((opcode >> 6) & 31),
-            _ => Self::None,
+        let rs = rs(opcode) as u8;
+        let rt = rt(opcode) as u8;
+        let fs = device::fpu_instructions::fs(opcode) as u8;
+        const FP: u8 = 32;
+
+        // The integer interlock checks encoded rs and rt even for an
+        // immediate destination or a REGIMM selector. Unary COP1 checks ft.
+        let inputs = match op {
+            2 | 3 => [0, 0],
+            17 if rs <= 1 => [rt, FP + fs],
+            17 if rs >= 16 => [FP + fs, FP + rt],
+            17 | 18 if rs < 8 => [rt, 0],
+            17 | 18 => [0, 0],
+            49 | 53 => [rs, 0],
+            57 | 61 => [rs, FP + rt],
+            _ => [rs, rt],
+        };
+        let output = match op {
+            26 | 27 | 32..=39 | 48 | 52 | 55 => rt,
+            16 if rs <= 1 => rt,
+            49 | 53 => FP + rt,
+            17 if rs >= 16 && opcode & 63 < 48 => FP + ((opcode >> 6) & 31) as u8,
+            _ => 0,
+        };
+        Self {
+            inputs,
+            output: Interlock(output),
         }
     }
 
-    fn integer(reg: u32) -> Self {
-        if reg == 0 {
-            Self::None
-        } else {
-            Self::Integer(reg)
-        }
-    }
-
     #[inline]
-    fn stalls(self, opcode: u32) -> bool {
-        use device::cpu_instructions::{rs, rt};
-        let op = opcode >> 26;
-        match self {
-            Self::None => false,
-            // The interlock compares encoded rs and rt even for an immediate
-            // destination or a REGIMM selector. J/JAL have no register fields.
-            Self::Integer(reg) => match op {
-                2 | 3 => false,
-                17 | 18 => rs(opcode) < 8 && rt(opcode) == reg,
-                49 | 53 | 57 | 61 => rs(opcode) == reg,
-                _ => rs(opcode) == reg || rt(opcode) == reg,
-            },
-            Self::Float(reg) => match op {
-                // Unary COP1 operations still check the encoded ft field.
-                17 if rs(opcode) >= 16 => {
-                    device::fpu_instructions::fs(opcode) == reg || rt(opcode) == reg
-                }
-                17 if rs(opcode) <= 1 => device::fpu_instructions::fs(opcode) == reg,
-                57 | 61 => rt(opcode) == reg,
-                _ => false,
-            },
-        }
+    fn stalls(self, previous: Interlock) -> bool {
+        let reg = previous.0;
+        (reg != 0) & ((reg == self.inputs[0]) | (reg == self.inputs[1]))
     }
 }
 
 #[inline]
 pub fn issue(device: &mut device::Device, opcode: u32, instruction: fn(&mut device::Device, u32)) {
-    if device.cpu.interlock.stalls(opcode) {
-        device::cop0::add_cycles(device, 1);
-    }
+    issue_decoded(device, opcode, instruction, Dependencies::decode(opcode))
+}
+
+#[inline]
+pub(super) fn issue_decoded(
+    device: &mut device::Device,
+    opcode: u32,
+    instruction: fn(&mut device::Device, u32),
+    dependencies: Dependencies,
+) {
+    device::cop0::add_cycles(device, u64::from(dependencies.stalls(device.cpu.interlock)));
     device.cpu.fetch.issued = device.cpu.fetch.issued.wrapping_add(1);
-    device.cpu.interlock = Interlock::producer(opcode);
+    device.cpu.interlock = dependencies.output;
     instruction(device, opcode);
     device::cop0::retire(&mut device.cpu.cop0);
 }
@@ -492,6 +493,42 @@ mod tests {
                 issue(&mut d, word, |_, _| {});
             }
             assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], clocks);
+        }
+    }
+
+    #[test]
+    fn cached_register_inputs_match_the_integer_and_cop1_matrices() {
+        // Exercise every primary opcode, rs selector and producer register.
+        // Rotate the three source fields independently to catch aliasing.
+        let mut d = device::Device::new(false);
+        for op in 0..64 {
+            for rs in 0..32 {
+                for rt in 0..32 {
+                    let fs = (rt + rs + 1) % 32;
+                    let word = op << 26 | rs << 21 | rt << 16 | fs << 11;
+                    d.memory.icache[0].words[0] = word;
+                    device::cache::decode_word(&mut d, 0, 0);
+                    let deps = d.memory.icache[0].dependencies[0];
+                    for r in 0..32 {
+                        let integer = r != 0
+                            && match op {
+                                2 | 3 => false,
+                                17 | 18 => rs < 8 && rt == r,
+                                49 | 53 | 57 | 61 => rs == r,
+                                _ => rs == r || rt == r,
+                            };
+                        let float = match op {
+                            17 => ((rs <= 1 || rs >= 16) && fs == r) || (rs >= 16 && rt == r),
+                            57 | 61 => rt == r,
+                            _ => false,
+                        };
+                        let lw = Dependencies::decode(35 << 26 | r << 16);
+                        let lwc1 = Dependencies::decode(49 << 26 | r << 16);
+                        assert_eq!(deps.stalls(lw.output), integer, "{word:#x} r{r}");
+                        assert_eq!(deps.stalls(lwc1.output), float, "{word:#x} f{r}");
+                    }
+                }
+            }
         }
     }
 

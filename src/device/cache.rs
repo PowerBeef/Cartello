@@ -8,6 +8,8 @@ pub struct ICache {
     pub words: [u32; 8],
     #[serde(skip, default = "savestates::default_instructions")]
     pub instruction: [fn(&mut device::Device, u32); 8],
+    #[serde(skip)]
+    pub(super) dependencies: [device::cpu::Dependencies; 8],
 }
 
 #[derive(Copy, Clone, serde::Serialize, serde::Deserialize)]
@@ -144,6 +146,12 @@ pub fn icache_writeback(device: &mut device::Device, line_index: usize) {
     }
 }
 
+pub(crate) fn decode_word(device: &mut device::Device, index: usize, slot: usize) {
+    let word = device.memory.icache[index].words[slot];
+    device.memory.icache[index].instruction[slot] = device::cpu::decode_opcode(device, word);
+    device.memory.icache[index].dependencies[slot] = device::cpu::Dependencies::decode(word);
+}
+
 pub fn icache_fill(
     device: &mut device::Device,
     line_index: usize,
@@ -167,8 +175,7 @@ pub fn icache_fill(
 
         let word = prefetched.as_ref().map_or(word, |words| words[i as usize]);
         device.memory.icache[line_index].words[i as usize] = word;
-        device.memory.icache[line_index].instruction[i as usize] =
-            device::cpu::decode_opcode(device, word);
+        decode_word(device, line_index, i as usize);
     }
 }
 
@@ -198,10 +205,12 @@ pub fn icache_fetch(device: &mut device::Device, virt_address: u64, phys_address
         icache_fill(device, line_index, phys_address, pending)
     }
     let item = ((phys_address >> 2) & 7) as usize;
-    device::cpu::issue(
+    let line = &device.memory.icache[line_index];
+    device::cpu::issue_decoded(
         device,
-        device.memory.icache[line_index].words[item],
-        device.memory.icache[line_index].instruction[item],
+        line.words[item],
+        line.instruction[item],
+        line.dependencies[item],
     );
 }
 

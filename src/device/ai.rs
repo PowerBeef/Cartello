@@ -86,6 +86,21 @@ fn play_consumed_samples(device: &mut device::Device, remaining: u64) {
     }
 }
 
+// A DMA can span several fields without the guest reading AI_LEN. Drain
+// only the part already played, using the same cursor as reads and completion.
+// This neither advances the FIFO nor changes the scheduled AI interrupt.
+fn drain_played(device: &mut device::Device) {
+    if !device.online() && device.ai.regs[AI_STATUS_REG] & AI_STATUS_BUSY != 0 {
+        let remaining = get_remaining_dma_length(device);
+        play_consumed_samples(device, remaining);
+    }
+}
+
+pub fn finish_field(device: &mut device::Device) {
+    drain_played(device);
+    ui::audio::finish_field(device);
+}
+
 fn fifo_push(device: &mut device::Device) {
     let duration = get_dma_duration(device);
 
@@ -154,6 +169,8 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
         AI_STATUS_REG => device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_AI),
         AI_DACRATE_REG => {
             if device.ai.regs[reg as usize] != value & mask {
+                drain_played(device);
+                ui::audio::flush(device);
                 device.ai.freq = device.vi.clock / (1 + (value & mask)) as u64;
                 ui::audio::update_freq(device);
             }
@@ -167,4 +184,38 @@ pub fn dma_event(device: &mut device::Device) {
     play_consumed_samples(device, 0);
 
     fifo_pop(device);
+}
+
+#[test]
+fn field_drain_shares_the_read_cursor_and_preserves_ai_timing() {
+    use device::cop0::COP0_COUNT_REG;
+    use device::events::{EVENT_TYPE_AI, create_event_at};
+    let mut d = device::Device::new(false);
+    d.ui.speed_limiter.enabled = true;
+    d.ai.regs[AI_STATUS_REG] = AI_STATUS_BUSY;
+    d.ai.fifo[0] = AiDma {
+        address: 0,
+        length: 320,
+        duration: 800,
+    };
+    d.ai.last_read = 320;
+    d.cpu.cop0.regs[COP0_COUNT_REG] = 200;
+    create_event_at(&mut d, EVENT_TYPE_AI, 800);
+    let before = d.cpu.events[EVENT_TYPE_AI];
+    finish_field(&mut d);
+    assert_eq!(d.ai.last_read, 240);
+    assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], 200);
+    assert_eq!(read_regs(&mut d, 4, device::memory::AccessSize::Word), 240);
+    assert_eq!(d.ai.last_read, 240);
+    d.ui.speed_limiter.enabled = false;
+    d.cpu.cop0.regs[COP0_COUNT_REG] = 411;
+    finish_field(&mut d);
+    assert_eq!(d.ai.last_read, 152);
+    finish_field(&mut d);
+    assert_eq!(d.ai.last_read, 152);
+    assert!(d.cpu.events[EVENT_TYPE_AI] == before);
+    assert_eq!(d.ai.regs[AI_STATUS_REG], AI_STATUS_BUSY);
+    dma_event(&mut d);
+    assert_eq!(d.ai.last_read, 0);
+    assert_eq!(d.ai.regs[AI_STATUS_REG], 0);
 }
