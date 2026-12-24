@@ -10,15 +10,17 @@ final class Player: NSObject {
   let pads = GamePads()
   var settings = PlaySettings()
   var title = ""
-  let testing = ProcessInfo.processInfo.environment["G64_TEST_DATA"] != nil
-  #if G64_PROFILE
+  let testing = ProcessInfo.processInfo.environment["CARTELLO_TEST_DATA"] != nil
+  #if CARTELLO_PROFILE
     // A trace is a little-endian N64 pad word per emulated VI. Keep playback
     // independent of host input, wall time and the game's polling frequency.
     private var testField = 0
     private let checkpoint = Int(
-      ProcessInfo.processInfo.environment["G64_PROFILE_CHECKPOINT"] ?? "")
+      ProcessInfo.processInfo.environment["CARTELLO_PROFILE_CHECKPOINT"] ?? "")
     private let trace: Data = {
-      guard let root = ProcessInfo.processInfo.environment["G64_TEST_DATA"] else { return Data() }
+      guard let root = ProcessInfo.processInfo.environment["CARTELLO_TEST_DATA"] else {
+        return Data()
+      }
       return (try? Data(contentsOf: URL(filePath: root).appending(path: "pad.bin"))) ?? Data()
     }()
   #endif
@@ -32,7 +34,7 @@ final class Player: NSObject {
         PlaySettings.self, from: Data(CommandLine.arguments[2].utf8))
     else { exit(2) }
     guard renderer.available else {
-      FileHandle.standardOutput.write(Data("G64_V1 ERROR driver\n".utf8))
+      FileHandle.standardOutput.write(Data("CARTELLO_V1 ERROR driver\n".utf8))
       exit(20)
     }
     // Also protect direct helper invocations by configuring the fresh process
@@ -46,7 +48,7 @@ final class Player: NSObject {
     shared.settings = options
     // EOF means the library closed the session. Let the core flush saves.
     _ = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK)
-    let status = gopher64_play_v2(
+    let status = cartello_play_v2(
       path, CommandLine.arguments[2], renderer.driverID,
       { port in
         MainActor.assumeIsolated { Player.shared.read(Int(port)) }
@@ -63,7 +65,7 @@ final class Player: NSObject {
   }
 
   func read(_ port: Int) -> UInt32 {
-    #if G64_PROFILE
+    #if CARTELLO_PROFILE
       if testing && port == 0 && testField < trace.count / 4 {
         return trace.withUnsafeBytes {
           UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4 * testField, as: UInt32.self))
@@ -88,7 +90,7 @@ final class Player: NSObject {
   @objc func performCommand(_ item: NSMenuItem) { pending = GameCommand(rawValue: UInt8(item.tag)) }
 
   func tick() -> Int32 {
-    #if G64_PROFILE
+    #if CARTELLO_PROFILE
       if testing { testField += 1 }
     #endif
     if !ready {
@@ -114,7 +116,7 @@ final class Player: NSObject {
       NSApp.mainMenu?.item(at: 1)?.submenu = game
       NSApp.windows.first(where: { $0.isVisible })?.title = title
       if !testing { NSApp.activate() }
-      FileHandle.standardOutput.write(Data("G64_READY\n".utf8))
+      FileHandle.standardOutput.write(Data("CARTELLO_READY\n".utf8))
     }
     var byte: UInt8 = 0
     switch Darwin.read(STDIN_FILENO, &byte, 1) {
@@ -122,7 +124,7 @@ final class Player: NSObject {
     case 1: pending = GameCommand(rawValue: byte)
     default: break
     }
-    #if G64_PROFILE
+    #if CARTELLO_PROFILE
       if testing && pending != .stop, let checkpoint {
         if checkpoint == 0 && testField == 6 { pending = .load }
         if checkpoint > 0 && testField == checkpoint { pending = .save }

@@ -1,109 +1,41 @@
-# Gopher64 for Apple silicon
+<p align="center">
+  <img src="data/icon/cartello_256x256.png" width="144" alt="Cartello cartridge">
+</p>
 
-This fork includes a native SwiftUI library and player for **macOS 27 or later**. The Mac app uses **Mesa KosmicKrisp** for every game. It bundles the Vulkan loader and driver. See the [build prerequisites](macOS/README.md#build) before compiling.
+# Cartello
+
+Cartello is an independent Nintendo 64 emulator for Apple silicon Macs running macOS 27 or later. The native SwiftUI library opens games in a separate player and supports up to four controllers through Apple’s GameController framework.
+
+The Mac app bundles Mesa KosmicKrisp and its Vulkan loader. ParaLLEl-RDP renders through Metal 4. MoltenVK is available only in a separate [internal comparison build](macOS/README.md#internal-comparison-build).
+
+## Build on Mac
+
+First check the [toolchain and graphics prerequisites](macOS/README.md#build). The first build compiles Mesa and downloads the pinned dependencies.
 
 ```sh
-git submodule update --init --recursive
+git clone --recurse-submodules https://github.com/PowerBeef/Cartello.git
+cd Cartello
 ./macOS/build.sh
-open target/Gopher64.app
+open target/Cartello.app
 ```
 
-Drag in a ROM or folder, or press **⌘O** to open and play. See the [Mac guide](macOS/README.md) for controller setup, build options and tests. The downloads and cross-platform build instructions below refer to upstream Gopher64.
+Press **⌘O** to play a game from your collection, or drag a folder into the library. Use **⌘,** to configure video and gameplay. The [Mac guide](macOS/README.md) covers controller mappings, saves, library import, troubleshooting and packaging. Cartello includes no games.
 
-MoltenVK is reserved for the [internal comparison build](macOS/README.md#internal-comparison-build). See the [performance and rendering measurements](macOS/KosmicKrisp-Retest.md).
+## Other platforms
 
-## Upstream Gopher64
-Gopher64 is a cross-platform N64 emulator. Some notable features:
-* Rollback netplay
-* Homebrew support
-* Upscaling
-* CRT shader
-* Emulate CPU overclocking
-* Cheats
-* Savestates
-* RetroAchievements
+The portable Rust frontend is built with Cargo and Slint. After installing Rust, Clang, LLVM and the [SDL build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies), run these commands from a recursive checkout.
 
-## download
-
-<a href="https://loganmc10.itch.io/gopher64"><img src="https://static.itch.io/images/badge.svg" width="200" ></a>
-
-Windows:
-* Standalone executable: [gopher64-windows-x86_64.exe](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-windows-x86_64.exe)
-
-Linux:
-* Standalone executable: [gopher64-linux-x86_64](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-linux-x86_64)
-* Flatpak: `flatpak install flathub io.github.gopher64.gopher64`
-
-Android:
-* APK: [gopher64-android.apk](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-android.apk)
-* [Play Store](https://play.google.com/store/apps/details?id=io.github.gopher64.gopher64)
-
-## wiki
-
-https://github.com/gopher64/gopher64/wiki
-
-## discord
-
-[Discord invite link](https://discord.gg/9RGXq8W8JQ)
-
-## controls
-
-Keys are mapped according to [these defaults](https://github.com/gopher64/gopher64/wiki/Default-Keyboard-Setup). Xbox-style controllers also have a [default mapping applied](https://github.com/gopher64/gopher64/wiki/Default-Gamepad-Setup).
-
-## netplay
-
-Gopher64 supports P2P rollback netplay (online play with others).
-
-Please read the [guide](https://github.com/gopher64/gopher64/wiki/Netplay-Guide) before trying out netplay.
-
-## portable mode
-
-If you would like to keep all the game data in the same folder as the executable, you just need to create a file called "portable.txt" in the same directory as the executable.
-
-## flatpak
-
-If you want to run the flatpak from the command line, you need to add the `--filesystem=host:ro` option, for example:
-
-```
-flatpak run --filesystem=host:ro io.github.gopher64.gopher64 /path/to/rom.z64
+```sh
+cargo build --locked --release
+./target/release/cartello /path/to/game.z64
 ```
 
-## building and usage
+A file named `portable.txt` beside the executable keeps game data in a local `portable_data` directory. The Android project uses `ANDROID_HOME` for the SDK and the application ID `io.github.powerbeef.cartello`.
 
-1. [Install dependencies (Linux)](#linux-build-dependencies)
-2. [Install rust](https://www.rust-lang.org/tools/install)
-3. `git clone --recursive https://github.com/gopher64/gopher64.git`
-4. `cd gopher64`
-5. `git submodule update --init --recursive`
-6. `cargo build --release`
-7. `./target/release/gopher64 /path/to/rom.z64`
+The portable frontend checks [Cartello releases](https://github.com/PowerBeef/Cartello/releases) for updates. Online multiplayer requires a compatible lobby configured with `CARTELLO_NETPLAY_SERVER_URL`. The existing `NETPLAY_SERVER_URL` override also works. The lobby operator can receive network and session details. Discord Rich Presence requires a configured `CARTELLO_DISCORD_APP_ID`. Optional RetroAchievements integration uses the [RetroAchievements service](https://retroachievements.org/terms).
 
-### Linux build dependencies
-1. [Install the SDL3 dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies)
-2. ```
-   sudo apt install clang llvm
-   ```
+## Project history and license
 
-### android environment
-ANDROID_HOME needs to be set before building, for example:
-```
-export ANDROID_HOME=~/Android/Sdk
-```
+Cartello is an independent continuation of [Gopher64](https://github.com/gopher64/gopher64) from [revision 922368c](https://github.com/gopher64/gopher64/commit/922368c71c05f7df145b3168c6f6c071b99d8cd5). The original Git history and contributor credits are preserved. Report Cartello issues in the [Cartello tracker](https://github.com/PowerBeef/Cartello/issues).
 
-## contributing
-
-PRs that are vibe coded and/or co-authored by AI agents (Plan/Agent mode) are not permitted. If you are going to submit a PR, it should be scoped to a single feature/improvement.
-
-Please contact me via a GitHub issue or Discord (loganmc10) before doing substantial work on a PR.
-
-## license
-
-Gopher64 is licensed under the GPLv3 license. Many portions of gopher64 have been adapted from mupen64plus and/or ares. The license for mupen64plus can be found [here](https://github.com/mupen64plus/mupen64plus-core/blob/master/LICENSES). The license for ares can be found [here](https://github.com/ares-emulator/ares/blob/master/LICENSE).
-
-## privacy and code signing policy
-
-Free code signing for the Windows release is provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-During online netplay sessions, the server logs your IP address and basic session information (game title and session name) for operational purposes. No additional personal data is collected or stored.
-
-If you enable the RetroAchievements feature, some data is sent to their systems. Please see their terms [here](https://retroachievements.org/terms).
+Cartello retains the [GNU GPL v3 license](LICENSE). Parts of the emulator derive from [Mupen64Plus](https://github.com/mupen64plus/mupen64plus-core/blob/master/LICENSES) and [ares](https://github.com/ares-emulator/ares/blob/master/LICENSE). See [Third-party sources](THIRD_PARTY.md) for the graphics and platform dependencies.

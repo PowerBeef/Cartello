@@ -19,7 +19,7 @@ jobs:
     # Manual trusted builds on an Apple silicon Mac with Xcode 27, LLVM 23,
     # Python 3.14+, Ninja, CMake, pkg-config, MoltenVK, spirv-tools,
     # vulkan-validationlayers and the pinned Rust toolchain.
-    runs-on: [self-hosted, macOS, ARM64, gopher64-macos27]
+    runs-on: [self-hosted, macOS, ARM64, cartello-macos27]
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
         if: inputs.graphics
         run: |
           python3 macOS/Tests/smoke.py
-          python3 macOS/Tests/smoke.py --app target/internal/Gopher64.app --internal
+          python3 macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
           python3 macOS/Tests/qualification.py
           python3 macOS/Tests/qualification.py --only validation
           python3 macOS/Tests/graphics.py --fields 180 --output target/synthetic.jsonl
@@ -62,8 +62,8 @@ jobs:
         with:
           name: native-graphics-evidence
           path: |
-            target/Gopher64-macOS-arm64.json
-            target/internal/Gopher64.app/Contents/Resources/core.json
+            target/Cartello-macOS-arm64.json
+            target/internal/Cartello.app/Contents/Resources/core.json
             target/vulkan/runtime/build.json
             target/synthetic.jsonl
             target/shared.jsonl

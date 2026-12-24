@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Gopher64</string>
-    <key>CFBundleDisplayName</key><string>Gopher64</string>
-    <key>CFBundleExecutable</key><string>Gopher64</string>
-    <key>CFBundleIdentifier</key><string>io.github.PowerBeef.gopher64-metal</string>
+    <key>CFBundleName</key><string>Cartello</string>
+    <key>CFBundleDisplayName</key><string>Cartello</string>
+    <key>CFBundleExecutable</key><string>Cartello</string>
+    <key>CFBundleIdentifier</key><string>io.github.powerbeef.cartello</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>1.2.8</string>
-    <key>CFBundleIconFile</key><string>Gopher64.icns</string>
+    <key>CFBundleIconFile</key><string>Cartello.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>

@@ -131,7 +131,7 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
                 let path = sdl3_sys::system::SDL_GetAndroidInternalStoragePath();
                 if !path.is_null() {
                     std::env::set_var(
-                        "GOPHER64_INTERNAL_DATA_PATH",
+                        "CARTELLO_INTERNAL_DATA_PATH",
                         std::ffi::CStr::from_ptr(path).to_str().unwrap(),
                     );
                 }
@@ -142,7 +142,7 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
         }
     }
 
-    let window_title = std::ffi::CString::new("gopher64").unwrap();
+    let window_title = std::ffi::CString::new("Cartello").unwrap();
 
     let mut flags = sdl3_sys::video::SDL_WINDOW_VULKAN
         | sdl3_sys::video::SDL_WINDOW_RESIZABLE
@@ -230,7 +230,7 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
 
     device.ui.video.sample_start = Some(std::time::Instant::now());
     if native {
-        println!("G64_V1 INITIALIZED");
+        println!("CARTELLO_V1 INITIALIZED");
     }
     Ok(())
 }

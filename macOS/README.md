@@ -1,8 +1,8 @@
-# Gopher64 on macOS 27+
+# Cartello on macOS 27+
 
 ## Run and play
 
-Open `target/Gopher64.app` on an Apple silicon Mac. Press **⌘O** to open and play one game or use **Add Games** and **Add Folder** to build a library. The app references the files in place. Removing an item from the library keeps the ROM and its saves on disk.
+Open `target/Cartello.app` on an Apple silicon Mac. Press **⌘O** to open and play one game or use **Add Games** and **Add Folder** to build a library. The app references the files in place. Removing an item from the library keeps the ROM and its saves on disk.
 
 The library recognizes Z64, V64, N64 and BIN files by their cartridge headers. ZIP and 7Z contents are checked when you launch a game. For local cover art, put a JPEG, PNG or HEIC file beside the ROM with the same base name, such as `Demo.z64` and `Demo.jpg`.
 
@@ -15,7 +15,7 @@ The library recognizes Z64, V64, N64 and BIN files by their cartridge headers. Z
 
 **KosmicKrisp is the only graphics driver in the Mac app.** ParaLLEl-RDP runs through the bundled Vulkan loader and Mesa KosmicKrisp on Metal 4. You can launch any game without selecting a renderer or installing a Vulkan SDK.
 
-Shader compilation can take extra time on first launch. The player reuses compatible pipelines from `~/Library/Caches/gopher64/kosmickrisp-pipelines.bin`. It uses smaller memory blocks and reuses video images. When possible, it imports aligned RDRAM directly. If the driver rejects the import, the same driver can use a copy instead.
+Shader compilation can take extra time on first launch. The player reuses compatible pipelines from `~/Library/Caches/Cartello/kosmickrisp-pipelines.bin`. It uses smaller memory blocks and reuses video images. When possible, it imports aligned RDRAM directly. If the driver rejects the import, the same driver can use a copy instead.
 
 **Game → Copy Graphics Details** copies the active driver, API version, memory path, cache status and last reported failure stage. It excludes game names and paths. If the bundled driver or manifest is invalid, the player reports the problem and stops. Reinstall the app to restore the graphics files. There is no automatic switch to another renderer.
 
@@ -47,7 +47,7 @@ Use an Apple silicon Mac with Xcode 27 selected, Rust 1.100.1, CMake, Ninja, pkg
 ```sh
 git submodule update --init --recursive
 ./macOS/build.sh
-open target/Gopher64.app
+open target/Cartello.app
 ```
 
 The first build downloads the [pinned inputs](Dependencies/Vulkan.lock.json) and compiles Mesa locally. Subsequent builds reuse `target/vulkan/runtime`. After updating the lock or preparation script, run `python3 macOS/Dependencies/prepare.py` first.
@@ -60,7 +60,7 @@ To compare against MoltenVK, install it with `brew install molten-vk` or set `MO
 
 ```sh
 ./macOS/build.sh internal
-open target/internal/Gopher64.app
+open target/internal/Cartello.app
 ```
 
 The internal app starts with KosmicKrisp. In **Settings → Internal comparison**, choose **MoltenVK (Reference)** for one launch. The choice resets to KosmicKrisp when you launch the game or quit the library. The reference driver uses its own `moltenvk-pipelines.bin` cache. The internal and profiling builds use distinct app identifiers and register no ROM file associations. Both accept an explicit `moltenvk` argument to the player. The public player rejects that argument.
@@ -71,7 +71,7 @@ Use `./macOS/build.sh internal swift` to rebuild just the internal Swift code. T
 
 The SwiftUI library launches a separate player so the SDL Cocoa event loop can run on its own main thread. The player passes controller input and commands to the Rust core through [Core.h](Player/Core.h).
 
-The builds share game and save data. Library metadata lives in `~/Library/Application Support/Gopher64 Metal/Library.json`. The game core shares the existing Gopher64 saves and states under `~/Library/Application Support/gopher64/`. Avoid running the same game in two instances at once. The native app stores its preferences separately and applies them for each session. The cross-platform frontend remains available for netplay, cheat editing, Transfer Pak setup and RetroAchievements account management.
+The builds share game and save data. Library metadata lives in `~/Library/Application Support/Cartello/Library.json`. The core stores saves and states under `~/Library/Application Support/Cartello/`. On first launch the Mac app copies the Gopher64 Metal library, saves and states into missing locations and imports the old play settings when available. The original files stay in place. Avoid running the same game in two instances at once. The native app stores its preferences separately and applies them for each session. The cross-platform frontend remains available for netplay, cheat editing, Transfer Pak setup and RetroAchievements account management.
 
 ## Verify
 
@@ -88,7 +88,7 @@ The smoke test requires a graphical Mac session, Python 3.14+ with Zstandard sup
 ```sh
 ./macOS/build.sh internal
 ./macOS/build.sh internal test
-python3 -B macOS/Tests/smoke.py --app target/internal/Gopher64.app --internal
+python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
 python3 -B macOS/Tests/qualification.py
 # These two checks additionally need spirv-tools and vulkan-validationlayers.
 python3 macOS/Dependencies/shaders.py --validate
@@ -108,7 +108,7 @@ For pacing, use `--timing` to disable synchronous GPU readback. Specify `--warmu
 
 ### Package the public app
 
-Run `python3 -B macOS/Dependencies/archive.py` after a full public build. It checks the bundle, extracts and verifies the ZIP, then writes `target/Gopher64-macOS-arm64.zip` and a JSON file with its SHA-256 and build details. The packager accepts only the public app. It rejects additional drivers, internal builds and personal game data. Local builds use ad hoc signatures.
+Run `python3 -B macOS/Dependencies/archive.py` after a full public build. It checks the bundle, extracts and verifies the ZIP, then writes `target/Cartello-macOS-arm64.zip` and a JSON file with its SHA-256 and build details. The packager accepts only the public app. It rejects additional drivers, internal builds and personal game data. Local builds use ad hoc signatures.
 
 The tag release workflow uses the same public build and archive checks with Developer ID signing and notarization. It defaults to `macos-latest`. Set the repository variable `MACOS_RELEASE_RUNNER` if a different Apple silicon runner is needed for the macOS 27 SDK and LLVM 23.1.x. The separate manual qualification workflow builds both variants and uploads build information and synthetic results. Keep personal ROMs, saves and local logs out of commits and CI.
 

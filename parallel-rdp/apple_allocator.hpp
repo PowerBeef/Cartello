@@ -14,8 +14,8 @@ static bool enabled(const Vulkan::Device &device) {
   if (!device.get_context_options().lean_memory_mode ||
       device.get_device_features().driver_id != VK_DRIVER_ID_MESA_KOSMICKRISP)
     return false;
-#ifdef G64_PROFILE
-  static const bool baseline = std::getenv("G64_TEST_DATA") && std::getenv("G64_PROFILE_DEDICATED");
+#ifdef CARTELLO_PROFILE
+  static const bool baseline = std::getenv("CARTELLO_TEST_DATA") && std::getenv("CARTELLO_PROFILE_DEDICATED");
   if (baseline)
     return false;
 #endif

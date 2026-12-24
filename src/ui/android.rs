@@ -188,7 +188,7 @@ fn argv_to_strings(argc: std::ffi::c_int, argv: *mut *mut std::ffi::c_char) -> V
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn gopher64_sdl_main(
+pub extern "C" fn cartello_sdl_main(
     argc: std::ffi::c_int,
     argv: *mut *mut std::ffi::c_char,
 ) -> std::ffi::c_int {
@@ -238,8 +238,8 @@ fn start_configure_input_profile_on_jvm(
     let raw_activity_global = app.activity_as_ptr() as jni::sys::jobject;
     let activity = unsafe { env.as_cast_raw::<Global<AndroidActivity>>(&raw_activity_global)? };
 
-    let package_name = JString::from_str(env, "io.github.gopher64.gopher64")?;
-    let class_name = JString::from_str(env, "io.github.gopher64.gopher64.N64Activity")?;
+    let package_name = JString::from_str(env, "io.github.powerbeef.cartello")?;
+    let class_name = JString::from_str(env, "io.github.powerbeef.cartello.N64Activity")?;
 
     let args_key = JString::from_str(env, "args")?;
     let mut args = vec![
@@ -293,8 +293,8 @@ fn start_run_rom_on_jvm(
     let raw_activity_global = app.activity_as_ptr() as jni::sys::jobject;
     let activity = unsafe { env.as_cast_raw::<Global<AndroidActivity>>(&raw_activity_global)? };
 
-    let package_name = JString::from_str(env, "io.github.gopher64.gopher64")?;
-    let class_name = JString::from_str(env, "io.github.gopher64.gopher64.N64Activity")?;
+    let package_name = JString::from_str(env, "io.github.powerbeef.cartello")?;
+    let class_name = JString::from_str(env, "io.github.powerbeef.cartello.N64Activity")?;
 
     let file_path_key = JString::from_str(env, "file_path")?;
     let file_path = file_path.to_str().unwrap();
@@ -395,7 +395,7 @@ pub fn show_touch_overlay() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_gopher64_gopher64_N64Activity_nativeTouchButton<'caller>(
+pub extern "system" fn Java_io_github_powerbeef_cartello_N64Activity_nativeTouchButton<'caller>(
     _unowned_env: EnvUnowned<'caller>,
     _this: JObject<'caller>,
     button: jint,
@@ -411,7 +411,7 @@ pub extern "system" fn Java_io_github_gopher64_gopher64_N64Activity_nativeTouchB
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_gopher64_gopher64_N64Activity_nativeTouchAxis<'caller>(
+pub extern "system" fn Java_io_github_powerbeef_cartello_N64Activity_nativeTouchAxis<'caller>(
     _unowned_env: EnvUnowned<'caller>,
     _this: JObject<'caller>,
     x: jint,
@@ -771,7 +771,7 @@ fn get_file_from_uri_on_jvm(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_gopher64_gopher64_SlintActivity_nativeOnActivityResult<
+pub extern "system" fn Java_io_github_powerbeef_cartello_SlintActivity_nativeOnActivityResult<
     'caller,
 >(
     mut unowned_env: EnvUnowned<'caller>,

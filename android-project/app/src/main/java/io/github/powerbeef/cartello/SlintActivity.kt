@@ -1,4 +1,4 @@
-package io.github.gopher64.gopher64
+package io.github.powerbeef.cartello
 
 import android.app.NativeActivity
 import android.content.Intent
@@ -7,7 +7,7 @@ import android.os.Bundle
 class SlintActivity : NativeActivity() {
     companion object {
         init {
-            System.loadLibrary("gopher64")
+            System.loadLibrary("cartello")
         }
     }
     private external fun nativeOnActivityResult(requestCode: Int, resultCode: Int, data: Intent?)

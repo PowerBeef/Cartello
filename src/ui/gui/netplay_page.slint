@@ -26,7 +26,6 @@ export global NetplayData {
 export component Netplay inherits Page {
     callback create_session_button_clicked;
     callback join_session_button_clicked;
-    callback netplay_discord_button_clicked;
     callback netplay_feedback_button_clicked;
     title: @tr("Netplay");
     content-max-width: 440px;
@@ -56,13 +55,6 @@ export component Netplay inherits Page {
         Divider {}
 
         ActionRow {
-            Button {
-                text: @tr("Netplay Discord Channel");
-                clicked => {
-                    netplay_discord_button_clicked();
-                }
-            }
-
             Button {
                 text: @tr("Provide Feedback");
                 clicked => {

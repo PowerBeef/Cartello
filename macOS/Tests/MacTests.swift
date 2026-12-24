@@ -99,9 +99,9 @@ enum Tests {
   }
 
   static func rendererTests() {
-    let legacy = ["Gopher64Player", "test.z64", "{}"]
+    let legacy = ["CartelloPlayer", "test.z64", "{}"]
     check(Renderer.parse(legacy) == .kosmickrisp)
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       check(Renderer.parse(legacy + ["moltenvk"]) == .moltenvk)
       check(Renderer.moltenvk.driverID == 14)
     #else
@@ -128,17 +128,17 @@ enum Tests {
       let forceCopy = ["PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0"]
       check(renderer.environment(forceCopy)["PARALLEL_RDP_ALLOW_EXTERNAL_HOST"] == nil)
       let diagnostic = renderer.environment([
-        "G64_DIAGNOSTICS": "1", "PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0",
+        "CARTELLO_DIAGNOSTICS": "1", "PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0",
       ])
       check(diagnostic["PARALLEL_RDP_ALLOW_EXTERNAL_HOST"] == "0")
     }
     var test = LaunchProgress(requested: .kosmickrisp)
-    test.receive("G64_V1 GPU 14 1.4 import warm shared timeline | Apple | MoltenVK")
+    test.receive("CARTELLO_V1 GPU 14 1.4 import warm shared timeline | Apple | MoltenVK")
     check(test.active == nil)
-    test.receive("G64_V1 ERROR identity")
+    test.receive("CARTELLO_V1 ERROR identity")
     check(test.failure == "identity" && !test.entered && !test.ready)
     var session = LaunchProgress(requested: .primary)
-    session.receive("G64_V1 GPU 28 1.4 import warm shared timeline | Apple | KosmicKrisp")
+    session.receive("CARTELLO_V1 GPU 28 1.4 import warm shared timeline | Apple | KosmicKrisp")
     check(session.active == .kosmickrisp)
     print("Passed renderer defaults, driver identity and environment isolation tests.")
   }
@@ -148,11 +148,12 @@ enum Tests {
     let store = file.deletingLastPathComponent().appending(path: "test.json")
     let library = Library(store: store)
     let env = ProcessInfo.processInfo.environment
-    guard let renderer = Renderer(rawValue: env["G64_TEST_DRIVER"] ?? Renderer.primary.rawValue),
-      let testRoot = env["G64_TEST_DATA"]
+    guard
+      let renderer = Renderer(rawValue: env["CARTELLO_TEST_DRIVER"] ?? Renderer.primary.rawValue),
+      let testRoot = env["CARTELLO_TEST_DATA"]
     else { fail("Missing test root or invalid driver") }
     check(library.progress.requested == .kosmickrisp)
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       check(library.nextRenderer == .kosmickrisp)
       library.nextRenderer = renderer
     #endif
@@ -166,10 +167,10 @@ enum Tests {
       if library.ready || library.error != nil { break }
       try await Task.sleep(for: .milliseconds(50))
     }
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       check(library.nextRenderer == .kosmickrisp)
     #endif
-    if env["G64_TEST_BAD_DRIVER"] == "1" {
+    if env["CARTELLO_TEST_BAD_DRIVER"] == "1" {
       check(library.error != nil && library.playing == nil)
       check(library.progress.failure == "driver" && library.progress.active == nil)
       check(!library.progress.entered && !library.ready)

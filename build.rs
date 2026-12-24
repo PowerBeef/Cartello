@@ -4,6 +4,14 @@ fn main() {
     println!("cargo::rerun-if-changed=src/compat");
     println!("cargo::rerun-if-changed=data/translations");
     println!("cargo::rerun-if-changed=data/ui");
+    println!("cargo::rerun-if-changed=data/icon");
+    // Refresh the version shown in About when a new Cartello revision is built.
+    if let Ok(head) = std::fs::read_to_string(".git/HEAD") {
+        println!("cargo::rerun-if-changed=.git/HEAD");
+        if let Some(reference) = head.trim().strip_prefix("ref: ") {
+            println!("cargo::rerun-if-changed=.git/{reference}");
+        }
+    }
 
     #[cfg(feature = "gui")]
     {
@@ -116,24 +124,24 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     // The three users include "shaders/slangmosh.hpp" relative to their
-    // source files. Stage them together, leaving the pinned submodule clean.
+    // source files. Stage them together, leaving the vendored renderer unchanged.
     let rdp = std::path::Path::new("parallel-rdp/parallel-rdp-standalone/parallel-rdp");
-    println!("cargo:rerun-if-env-changed=G64_APPLE_NATIVE");
-    println!("cargo:rerun-if-env-changed=G64_PROFILE_BUILD");
+    println!("cargo:rerun-if-env-changed=CARTELLO_APPLE_NATIVE");
+    println!("cargo:rerun-if-env-changed=CARTELLO_PROFILE_BUILD");
     let native = os == "macos"
         && arch == "aarch64"
-        && std::env::var("G64_APPLE_NATIVE").as_deref() == Ok("1");
+        && std::env::var("CARTELLO_APPLE_NATIVE").as_deref() == Ok("1");
     let staged = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let allocator = rdp.parent().unwrap().join("vulkan/memory_allocator.cpp");
     if native && std::env::var_os("CARGO_FEATURE_KOSMICKRISP").is_some() {
-        rdp_build.define("G64_KOSMICKRISP", None);
+        rdp_build.define("CARTELLO_KOSMICKRISP", None);
         if std::env::var_os("CARGO_FEATURE_INTERNAL_MOLTENVK").is_some() {
-            rdp_build.define("G64_INTERNAL_MOLTENVK", None);
+            rdp_build.define("CARTELLO_INTERNAL_MOLTENVK", None);
         }
-        if std::env::var("G64_PROFILE_BUILD").as_deref() == Ok("1") {
-            rdp_build.define("G64_PROFILE", None);
+        if std::env::var("CARTELLO_PROFILE_BUILD").as_deref() == Ok("1") {
+            rdp_build.define("CARTELLO_PROFILE", None);
         }
-        // Keep Granite pinned. Fail the build on an ambiguous hook after a submodule update.
+        // Keep Granite pinned. Fail the build on an ambiguous hook after a renderer update.
         let mut source = std::fs::read_to_string(&allocator).unwrap();
         let init = "allocators.back()->set_global_allocator(this, i);";
         let lean = "mem_req.memoryRequirements.size >= 2 * 1024 * 1024 && device->get_context_options().lean_memory_mode";
@@ -366,7 +374,7 @@ fn main() {
     println!("cargo:rustc-env=GIT_DESCRIBE={git_describe}");
 
     println!("cargo:rerun-if-env-changed=NETPLAY_ID");
-    let netplay_id = std::env::var("NETPLAY_ID").unwrap_or("gopher64".to_string());
+    let netplay_id = std::env::var("NETPLAY_ID").unwrap_or("cartello".to_string());
     println!("cargo:rustc-env=NETPLAY_ID={netplay_id}");
 
     println!("cargo:rerun-if-env-changed=RA_HARDCORE");

@@ -118,7 +118,7 @@ pub fn init() -> (
 
     let usb_tx_clone = usb_tx.clone();
     let handle = tokio::spawn(async move {
-        let bind = std::env::var("GOPHER64_USB_BIND").unwrap_or_else(|_| "localhost:48646".into());
+        let bind = std::env::var("CARTELLO_USB_BIND").unwrap_or_else(|_| "localhost:48646".into());
         if let Ok(listener) = tokio::net::TcpListener::bind(&bind).await {
             loop {
                 tokio::select! {

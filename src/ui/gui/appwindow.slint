@@ -31,12 +31,9 @@ import { NetplayJoin } from "netplay_join.slint";
 import { NetplayWait, NetplayWaitData } from "netplay_wait.slint";
 
 export component AppWindow inherits Window {
-    callback wiki_button_clicked;
-    callback discord_button_clicked;
+    callback documentation_button_clicked;
     callback newversion_button_clicked;
     callback recent_rom_button_clicked(string);
-    callback patreon_button_clicked;
-    callback github_sponsors_button_clicked;
     callback source_code_button_clicked;
     callback open_rom_button_clicked;
     callback saves_folder_button_clicked;
@@ -47,7 +44,6 @@ export component AppWindow inherits Window {
     callback transferpak_toggled(int, bool);
     callback create_session_button_clicked;
     callback join_session_button_clicked;
-    callback netplay_discord_button_clicked;
     callback netplay_feedback_button_clicked;
     callback netplay_begin_game(int);
     callback netplay_send_chat_message(string);
@@ -170,12 +166,12 @@ export component AppWindow inherits Window {
     min-height: root.is_android ? 0px : 240px;
     preferred-width: 800px;
     preferred-height: 650px;
-    title: "Gopher64";
-    icon: @image-url("../../../data/icon/gopher64.png");
+    title: "Cartello";
+    icon: @image-url("../../../data/icon/cartello.png");
 
     side-bar := SideBar {
         portrait: root.is-portrait;
-        title: "Gopher64";
+        title: "Cartello";
         model: [
             {
                 icon: @image-url("../../../data/ui/icons/local_game.svg"),
@@ -271,9 +267,6 @@ export component AppWindow inherits Window {
             join_session_button_clicked => {
                 join_session_button_clicked();
             }
-            netplay_discord_button_clicked => {
-                netplay_discord_button_clicked();
-            }
             netplay_feedback_button_clicked => {
                 netplay_feedback_button_clicked();
             }
@@ -356,20 +349,11 @@ export component AppWindow inherits Window {
         if(side-bar.current-item == 6): About {
             width: 100%;
             height: 100%;
-            wiki_button_clicked => {
-                wiki_button_clicked();
-            }
-            discord_button_clicked => {
-                discord_button_clicked();
+            documentation_button_clicked => {
+                documentation_button_clicked();
             }
             newversion_button_clicked => {
                 newversion_button_clicked();
-            }
-            patreon_button_clicked => {
-                patreon_button_clicked();
-            }
-            github_sponsors_button_clicked => {
-                github_sponsors_button_clicked();
             }
             source_code_button_clicked => {
                 source_code_button_clicked();

@@ -1,4 +1,4 @@
-package io.github.gopher64.gopher64
+package io.github.powerbeef.cartello
 
 import android.content.Context
 import android.graphics.Canvas
@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 /**
  * On-screen N64 controls for one side of the screen (left or right pillar).
  *
- * Button indices match gopher64's N64 bit order (R_DPAD=0 … L_TRIG=13).
+ * Button indices match cartello's N64 bit order (R_DPAD=0 … L_TRIG=13).
  */
 class TouchOverlayView(
     context: Context,

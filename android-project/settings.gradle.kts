@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Gopher64"
+rootProject.name = "Cartello"
 include(":app")

@@ -60,7 +60,7 @@ static void report(Device &device, const char *label, const Sample &sample, uint
   Util::Hasher hash;
   hash.data(data, count * 4);
   device.unmap_host_buffer(*sample.buffer, MEMORY_ACCESS_READ_BIT);
-  printf("G64_V1 IMAGE %s %llu %ux%u %u %zu %016llx\n", label,
+  printf("CARTELLO_V1 IMAGE %s %llu %ux%u %u %zu %016llx\n", label,
          (unsigned long long)field, sample.width, sample.height,
          unsigned(sample.format), lit, (unsigned long long)hash.get());
   fflush(stdout);

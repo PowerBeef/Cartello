@@ -10,7 +10,7 @@ struct Timer {
   ~Timer() {
     auto end = SDL_GetTicksNS();
     if (end - start >= 2000000)
-      printf("G64_V1 CALL %s %llu %llu\n", name,
+      printf("CARTELLO_V1 CALL %s %llu %llu\n", name,
              (unsigned long long)start, (unsigned long long)end);
   }
 };
@@ -30,7 +30,7 @@ static std::atomic<uint64_t> allocations, bytes;
 static void install(Vulkan::Context &context) {
   // Granite exposes its non-const Context's dispatch table via a read-only accessor.
   auto &table = const_cast<VolkDeviceTable &>(context.get_device_table());
-#define G64_OBSERVE(method) observe<&VolkDeviceTable::method>(table, &VolkDeviceTable::method, #method)
+#define CARTELLO_OBSERVE(method) observe<&VolkDeviceTable::method>(table, &VolkDeviceTable::method, #method)
   static auto allocate = table.vkAllocateMemory;
   table.vkAllocateMemory = [](VkDevice dev, const VkMemoryAllocateInfo *info,
                               const VkAllocationCallbacks *callbacks, VkDeviceMemory *out) {
@@ -39,19 +39,19 @@ static void install(Vulkan::Context &context) {
     bytes.fetch_add(info->allocationSize, std::memory_order_relaxed);
     return allocate(dev, info, callbacks, out);
   };
-  G64_OBSERVE(vkFreeMemory);
-  G64_OBSERVE(vkCreateImage);
-  G64_OBSERVE(vkBindImageMemory);
-  G64_OBSERVE(vkCreateComputePipelines);
-  G64_OBSERVE(vkCreateGraphicsPipelines);
-  G64_OBSERVE(vkQueueSubmit);
-  G64_OBSERVE(vkQueueSubmit2);
-  G64_OBSERVE(vkQueuePresentKHR);
-  G64_OBSERVE(vkAcquireNextImageKHR);
-  G64_OBSERVE(vkWaitForFences);
-  G64_OBSERVE(vkWaitSemaphores);
-  G64_OBSERVE(vkDeviceWaitIdle);
-  G64_OBSERVE(vkQueueWaitIdle);
-#undef G64_OBSERVE
+  CARTELLO_OBSERVE(vkFreeMemory);
+  CARTELLO_OBSERVE(vkCreateImage);
+  CARTELLO_OBSERVE(vkBindImageMemory);
+  CARTELLO_OBSERVE(vkCreateComputePipelines);
+  CARTELLO_OBSERVE(vkCreateGraphicsPipelines);
+  CARTELLO_OBSERVE(vkQueueSubmit);
+  CARTELLO_OBSERVE(vkQueueSubmit2);
+  CARTELLO_OBSERVE(vkQueuePresentKHR);
+  CARTELLO_OBSERVE(vkAcquireNextImageKHR);
+  CARTELLO_OBSERVE(vkWaitForFences);
+  CARTELLO_OBSERVE(vkWaitSemaphores);
+  CARTELLO_OBSERVE(vkDeviceWaitIdle);
+  CARTELLO_OBSERVE(vkQueueWaitIdle);
+#undef CARTELLO_OBSERVE
 }
 } // namespace AppleTrace

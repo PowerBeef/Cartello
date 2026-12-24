@@ -9,7 +9,7 @@ import tempfile
 from graphics import run
 from smoke import video_test
 
-APP = Path(__file__).resolve().parents[2] / "target/profile/Gopher64.app"
+APP = Path(__file__).resolve().parents[2] / "target/profile/Cartello.app"
 # See PadState.packed in macOS/Shared/Controls.swift.
 RIGHT, LEFT, DOWN, START, Z, B, A = 1, 2, 4, 16, 32, 64, 128
 C_RIGHT, C_LEFT, C_DOWN, C_UP = 256, 512, 1024, 2048
@@ -54,17 +54,17 @@ def write_trace(root, scene, length, offset=0):
 
 
 COPY = {'PARALLEL_RDP_ALLOW_EXTERNAL_HOST': '0'}
-LARGE_BLOCKS = {'G64_PROFILE_LEAN': '0'}
+LARGE_BLOCKS = {'CARTELLO_PROFILE_LEAN': '0'}
 # The unmodified KK environment exercises the integrated shipping policy.
 VARIANTS = {
     'molten': ('moltenvk', {}),
     'kk': ('kosmickrisp', {}),
     'copy': ('kosmickrisp', COPY),
     'stock': ('kosmickrisp', COPY | LARGE_BLOCKS),
-    'lean': ('kosmickrisp', COPY | {'G64_PROFILE_DEDICATED': '1'}),
-    'pool': ('kosmickrisp', COPY | LARGE_BLOCKS | {'G64_PROFILE_POOL': '1'}),
+    'lean': ('kosmickrisp', COPY | {'CARTELLO_PROFILE_DEDICATED': '1'}),
+    'pool': ('kosmickrisp', COPY | LARGE_BLOCKS | {'CARTELLO_PROFILE_POOL': '1'}),
     'import': ('kosmickrisp', LARGE_BLOCKS),
-    'both': ('kosmickrisp', {'G64_PROFILE_DEDICATED': '1'}),
+    'both': ('kosmickrisp', {'CARTELLO_PROFILE_DEDICATED': '1'}),
 }
 
 
@@ -112,10 +112,10 @@ def snapshot(args, game, base):
     # Save at the same VI every time, with enough time for asynchronous compression.
     root = base / "setup"
     root.mkdir()
-    (root / ".g64-test").touch()
+    (root / ".cartello-test").touch()
     write_trace(root, args.scene, args.checkpoint + 180)
     run(args.app, game, "moltenvk", root, fields=args.checkpoint + 180, readback=False,
-        extra={"G64_PROFILE_CHECKPOINT": str(args.checkpoint)}, uncapped=True,
+        extra={"CARTELLO_PROFILE_CHECKPOINT": str(args.checkpoint)}, uncapped=True,
         options={"upscale": args.scale, "vsync": False}, timeout=60+args.checkpoint/15)
     state, = (root / "data/states").glob("*.state0")
     return state.name, state.read_bytes()
@@ -135,12 +135,12 @@ def experiment(args):
             for cycle in range(args.repeat):
                 for kind in args.variants[::1 if cycle % 2 == 0 else -1]:
                     driver, flags = VARIANTS[kind]
-                    extra = dict(flags, G64_PROFILE_STRIDE=str(args.sample_every))
+                    extra = dict(flags, CARTELLO_PROFILE_STRIDE=str(args.sample_every))
                     if args.trace:
-                        extra["G64_PROFILE_TRACE"] = "1"
+                        extra["CARTELLO_PROFILE_TRACE"] = "1"
                     root = base/f'{kind}-{cycle}'
                     root.mkdir()
-                    (root/'.g64-test').touch()
+                    (root/'.cartello-test').touch()
                     if args.reuse_cache:
                         cache = base / ('cache-' + kind)
                         cache.mkdir(exist_ok=True)
@@ -149,14 +149,14 @@ def experiment(args):
                         directory = root / "data/states"
                         directory.mkdir(parents=True)
                         (directory / saved[0]).write_bytes(saved[1])
-                        extra["G64_PROFILE_CHECKPOINT"] = "0"
+                        extra["CARTELLO_PROFILE_CHECKPOINT"] = "0"
                     write_trace(root, args.scene, total + 12, args.checkpoint - LOAD_TICK if saved else 0)
                     print(args.scene, kind, cycle, flush=True)
                     row = run(args.app, game, driver, root, args.fields, args.check, extra,
                               {'upscale': args.scale, 'vsync': not args.fast}, args.skip,
                               uncapped=args.fast, timeout=60 + total/15)
-                    actual = [int(extra.get('G64_PROFILE_LEAN', driver == 'kosmickrisp')),
-                              int(extra.get('G64_PROFILE_POOL', 0))]
+                    actual = [int(extra.get('CARTELLO_PROFILE_LEAN', driver == 'kosmickrisp')),
+                              int(extra.get('CARTELLO_PROFILE_POOL', 0))]
                     if row['profile'] != actual:
                         raise RuntimeError("Use a matching profiling build")
                     if saved and "load" not in row["times"]:

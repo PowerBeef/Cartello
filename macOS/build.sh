@@ -3,29 +3,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -m) == arm64 ]] || { echo "Build on Apple silicon." >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=27.0
-export G64_APPLE_NATIVE=1
+export CARTELLO_APPLE_NATIVE=1
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 export CC=/usr/bin/clang CXX=/usr/bin/clang++ AR=/usr/bin/ar
 LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/clang
 export RUSTFLAGS="-C target-cpu=apple-m1 -C link-arg=-Wl,-headerpad_max_install_names"
 # SDL's embedded pkg-config parser splits its own install path at spaces.
-CARGO_TARGET_DIR="${TMPDIR%/}/gopher64-$(pwd | cksum | cut -d' ' -f1)-xcode"
+CARGO_TARGET_DIR="${TMPDIR%/}/cartello-$(pwd | cksum | cut -d' ' -f1)-xcode"
 export SDKROOT LIBCLANG_PATH CARGO_TARGET_DIR
 swift=(xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -module-cache-path target/Modules -O -whole-module-optimization)
 variant=user
 out=target
 features=(--no-default-features --features kosmickrisp)
-unset G64_PROFILE_BUILD
+unset CARTELLO_PROFILE_BUILD
 if [[ ${1:-} == internal || ${1:-} == profile ]]; then
     variant=$1
     shift
     out="target/$variant"
     features=(--no-default-features --features internal-moltenvk)
-    swift+=(-D G64_INTERNAL)
+    swift+=(-D CARTELLO_INTERNAL)
     if [[ "$variant" == profile ]]; then
-        export G64_PROFILE_BUILD=1
-        swift+=(-D G64_PROFILE)
+        export CARTELLO_PROFILE_BUILD=1
+        swift+=(-D CARTELLO_PROFILE)
     fi
 fi
 if [[ $# -gt 1 || ! ${1:-} =~ ^(swift|test|benchmark)?$ ]]; then
@@ -57,9 +57,9 @@ if [[ "$variant" != user && ${1:-} != swift ]]; then
         exit 1
     fi
 fi
-final="$out/Gopher64.app"
-scratch=$(mktemp -d "$out"/.g64-build.XXXXXX)
-app="$scratch/Gopher64.app"
+final="$out/Cartello.app"
+scratch=$(mktemp -d "$out"/.cartello-build.XXXXXX)
+app="$scratch/Cartello.app"
 if [[ ${1:-} == swift ]]; then
     codesign --verify --deep --strict "$final"
     python3 macOS/Dependencies/package.py check "$final/Contents" "$variant"
@@ -75,8 +75,8 @@ resources="$contents/Resources"
 mkdir -p "$frameworks" "$bin" "$resources"
 if [[ ${1:-} != swift ]]; then
     cargo build --jobs "${CARGO_BUILD_JOBS:-4}" --locked --release --lib "${features[@]}"
-    cp "$CARGO_TARGET_DIR/release/libgopher64.dylib" "$frameworks/"
-    libraries=(libgopher64.dylib)
+    cp "$CARGO_TARGET_DIR/release/libcartello.dylib" "$frameworks/"
+    libraries=(libcartello.dylib)
     if [[ "$variant" != user ]]; then
         cp "$molten" "$frameworks/libMoltenVK.dylib"
         libraries+=(libMoltenVK.dylib)
@@ -96,28 +96,28 @@ if [[ ${1:-} != swift ]]; then
     fi
     python3 macOS/Dependencies/package.py stage "$contents" "$variant"
     cp LICENSE "$resources/LICENSE.txt"
-    icon="$scratch/Gopher64.iconset"
+    icon="$scratch/Cartello.iconset"
     mkdir -p "$icon"
     for size in 16 32 128 256 512; do
-        sips -z "$size" "$size" data/icon/gopher64.png --out "$icon/icon_${size}x${size}.png" >/dev/null
-        sips -z "$((size*2))" "$((size*2))" data/icon/gopher64.png --out "$icon/icon_${size}x${size}@2x.png" >/dev/null
+        sips -z "$size" "$size" data/icon/cartello.png --out "$icon/icon_${size}x${size}.png" >/dev/null
+        sips -z "$((size*2))" "$((size*2))" data/icon/cartello.png --out "$icon/icon_${size}x${size}@2x.png" >/dev/null
     done
-    iconutil --convert icns "$icon" -o "$resources/Gopher64.icns"
+    iconutil --convert icns "$icon" -o "$resources/Cartello.icns"
 fi
 cp macOS/Info.plist "$contents/"
 version=$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 if [[ "$variant" != user ]]; then
-    plutil -replace CFBundleIdentifier -string "io.github.PowerBeef.gopher64-metal.$variant" "$contents/Info.plist"
-    plutil -replace CFBundleDisplayName -string "Gopher64 ($variant)" "$contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "io.github.powerbeef.cartello.$variant" "$contents/Info.plist"
+    plutil -replace CFBundleDisplayName -string "Cartello ($variant)" "$contents/Info.plist"
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
 fi
 plutil -lint "$contents/Info.plist"
 "${swift[@]}" -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift \
-    -L "$frameworks" -lgopher64 -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' -o "$bin/Gopher64Player"
-"${swift[@]}" macOS/Shared/*.swift macOS/App/*.swift -o "$bin/Gopher64"
+    -L "$frameworks" -lcartello -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' -o "$bin/CartelloPlayer"
+"${swift[@]}" macOS/Shared/*.swift macOS/App/*.swift -o "$bin/Cartello"
 python3 macOS/Dependencies/package.py audit "$contents" "$variant"
-codesign -fs - "$bin/Gopher64Player"
+codesign -fs - "$bin/CartelloPlayer"
 codesign -fs - "$app"
 codesign --verify --deep --strict "$app"
 # Retain the last good bundle until the entire replacement verifies.

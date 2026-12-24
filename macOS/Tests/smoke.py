@@ -12,7 +12,7 @@ import zipfile
 def video_test(fill=False, clipped32=False, pal=False, interlace=False):
     rom = bytearray(1024 * 1024)
     rom[:4] = bytes.fromhex("80371240")
-    rom[0x20:0x34] = b"G64 VIDEO TEST".ljust(20)
+    rom[0x20:0x34] = b"CARTELLO VIDEO TEST".ljust(20)
     rom[0x3b:0x3f] = b"NTEP" if pal else b"NTEE"
     # Boot code runs in SP DMEM. Fill a 320 x 240 RGBA5551 framebuffer at
     # 0x100000 with a repeating colour ramp, then start NTSC scanout.
@@ -69,12 +69,12 @@ def verify_framebuffer(root, fill=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--app', type=Path, default=Path(__file__).resolve().parents[2] / "target/Gopher64.app")
+    parser.add_argument('--app', type=Path, default=Path(__file__).resolve().parents[2] / "target/Cartello.app")
     parser.add_argument('--internal', action='store_true')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        (root / '.g64-test').touch()
+        (root / '.cartello-test').touch()
         src = args.app.resolve()
         subprocess.run(['codesign', '--verify', '--deep', '--strict', src], check=True)
         copy = root / 'Probe é.app'
@@ -86,8 +86,8 @@ def main():
             test = root / ('Fill.z64' if fill else 'Ramp.z64')
             test.write_bytes(video_test(fill))
             print(f'Testing {driver}, fill={fill}, bad_driver={bad_driver}', flush=True)
-            env = dict(os.environ, G64_TEST_DATA=str(root), G64_TEST_DRIVER=driver,
-                       G64_TEST_BAD_DRIVER=str(int(bad_driver)), SDL_VULKAN_LIBRARY='/invalid',
+            env = dict(os.environ, CARTELLO_TEST_DATA=str(root), CARTELLO_TEST_DRIVER=driver,
+                       CARTELLO_TEST_BAD_DRIVER=str(int(bad_driver)), SDL_VULKAN_LIBRARY='/invalid',
                        VK_DRIVER_FILES='/invalid', MESA_KK_EXPERIMENTAL='all')
             subprocess.run([harness, test], check=True, timeout=55, env=env)
             if bad_driver:

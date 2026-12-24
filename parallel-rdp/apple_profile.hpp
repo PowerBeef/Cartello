@@ -2,7 +2,7 @@
 
 // Only compiled into the isolated profiling target. All counters are owned by
 // the emulation thread. The interval excludes synchronous image readbacks when
-// the timing harness runs with G64_READBACK=0.
+// the timing harness runs with CARTELLO_READBACK=0.
 #include <mach/mach.h>
 #include <sys/resource.h>
 #include "apple_trace.hpp"
@@ -14,13 +14,13 @@ static unsigned readback_period = 30;
 
 static void sample(Vulkan::Device &device, uint64_t field, uint64_t waits) {
   if (trace)
-    printf("G64_V1 COST %llu %llu %llu %llu\n", (unsigned long long)field,
+    printf("CARTELLO_V1 COST %llu %llu %llu %llu\n", (unsigned long long)field,
            (unsigned long long)conflict_ns, (unsigned long long)render_ns,
            (unsigned long long)present_ns);
   if (!active || field % 60)
     return;
   if (trace)
-    printf("G64_V1 ALLOC %llu %llu %llu\n", (unsigned long long)field,
+    printf("CARTELLO_V1 ALLOC %llu %llu %llu\n", (unsigned long long)field,
            (unsigned long long)AppleTrace::allocations.load(), (unsigned long long)AppleTrace::bytes.load());
   task_vm_info_data_t info = {};
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
@@ -36,7 +36,7 @@ static void sample(Vulkan::Device &device, uint64_t field, uint64_t waits) {
   getrusage(RUSAGE_SELF, &usage);
   uint64_t cpu_us = 1000000ull * (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
                   + usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
-  printf("G64_V1 SAMPLE %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+  printf("CARTELLO_V1 SAMPLE %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
          (unsigned long long)field, (unsigned long long)info.phys_footprint,
          (unsigned long long)info.resident_size, (unsigned long long)tracked,
          (unsigned long long)cpu_us, (unsigned long long)triangles,

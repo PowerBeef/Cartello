@@ -28,15 +28,18 @@ pub struct NetplayDevice {
 
 fn check_latest_version(weak: slint::Weak<AppWindow>) {
     let task = ui::WEB_CLIENT
-        .get("https://api.github.com/repos/gopher64/gopher64/releases/latest")
+        .get("https://api.github.com/repos/PowerBeef/Cartello/releases/latest")
         .send();
     tokio::spawn(async move {
         let response = task.await;
         if let Ok(response) = response {
+            if !response.status().is_success() {
+                return;
+            }
             let data: Result<GithubData, reqwest::Error> = response.json().await;
 
             let latest_version = match data {
-                Ok(data) => match semver::Version::parse(&data.tag_name[1..]) {
+                Ok(data) => match semver::Version::parse(data.tag_name.trim_start_matches('v')) {
                     Ok(github_version) => github_version,
                     Err(e) => {
                         eprintln!("Error parsing latest version from GitHub: {}", e);
@@ -530,23 +533,14 @@ pub fn save_settings(app: &AppWindow) {
 }
 
 fn about_window(app: &AppWindow) {
-    app.on_wiki_button_clicked(move || {
-        open_uri("https://github.com/gopher64/gopher64/wiki");
-    });
-    app.on_discord_button_clicked(move || {
-        open_uri("https://discord.gg/9RGXq8W8JQ");
-    });
-    app.on_patreon_button_clicked(move || {
-        open_uri("https://patreon.com/loganmc10");
-    });
-    app.on_github_sponsors_button_clicked(move || {
-        open_uri("https://github.com/sponsors/loganmc10");
+    app.on_documentation_button_clicked(move || {
+        open_uri("https://github.com/PowerBeef/Cartello#readme");
     });
     app.on_source_code_button_clicked(move || {
-        open_uri("https://github.com/gopher64/gopher64");
+        open_uri("https://github.com/PowerBeef/Cartello");
     });
     app.on_newversion_button_clicked(move || {
-        open_uri("https://github.com/gopher64/gopher64/releases/latest");
+        open_uri("https://github.com/PowerBeef/Cartello/releases/latest");
     });
     app.set_version(format!("Version: {}", env!("GIT_DESCRIBE")).into());
 

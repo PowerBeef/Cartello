@@ -1,4 +1,4 @@
-package io.github.gopher64.gopher64
+package io.github.powerbeef.cartello
 
 import android.content.Context
 import android.content.Intent
@@ -99,10 +99,10 @@ class N64Activity : SDLActivity(), TouchOverlayView.Listener {
     override fun getLibraries(): Array<String> = arrayOf(
         "SDL3",
         "SDL3_ttf",
-        "gopher64"
+        "cartello"
     )
 
-    override fun getMainFunction(): String = "gopher64_sdl_main"
+    override fun getMainFunction(): String = "cartello_sdl_main"
 
     override fun getArguments(): Array<String> {
         val intent = intent ?: return super.getArguments()

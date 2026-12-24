@@ -15,7 +15,7 @@
 #include <mach-o/dyld.h>
 #include <filesystem>
 #include "apple_readback.hpp"
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
 #include "apple_profile.hpp"
 #endif
 #include <unistd.h>
@@ -129,11 +129,11 @@ static uint64_t rdram_waits;
 #ifdef __APPLE__
 static bool readback, diagnostics;
 static uint64_t field_index;
-// The Rust bridge rejects G64_TEST_DATA outside a marked temporary directory.
+// The Rust bridge rejects CARTELLO_TEST_DATA outside a marked temporary directory.
 // Simulate return paths only, never put the GPU into an invalid state.
 static bool test_present_failure;
 static bool test_failure(const char *stage) {
-  const char *requested = diagnostics && getenv("G64_TEST_DATA") ? getenv("G64_TEST_FAULT") : nullptr;
+  const char *requested = diagnostics && getenv("CARTELLO_TEST_DATA") ? getenv("CARTELLO_TEST_FAULT") : nullptr;
   return requested && !strcmp(requested, stage);
 }
 #endif
@@ -667,21 +667,21 @@ static void save_pipeline_cache(Vulkan::Device &device) {
 }
 #endif
 
-#ifdef G64_KOSMICKRISP
+#ifdef CARTELLO_KOSMICKRISP
 static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles &handles) {
   const bool mesa = gfx_info.expected_driver == VK_DRIVER_ID_MESA_KOSMICKRISP;
   bool configure = mesa;
   ContextOptions options = {};
   options.lean_memory_mode = mesa;
-#ifdef G64_PROFILE
-  AppleProfile::active = diagnostics && getenv("G64_TEST_DATA");
+#ifdef CARTELLO_PROFILE
+  AppleProfile::active = diagnostics && getenv("CARTELLO_TEST_DATA");
   if (AppleProfile::active) {
-    if (const char *value = getenv("G64_PROFILE_STRIDE"))
+    if (const char *value = getenv("CARTELLO_PROFILE_STRIDE"))
       AppleProfile::readback_period = unsigned(std::max(1, atoi(value)));
-    AppleProfile::trace = SDL_GetHintBoolean("G64_PROFILE_TRACE", false);
-    options.lean_memory_mode = mesa && SDL_GetHintBoolean("G64_PROFILE_LEAN", true);
-    options.memory_priorities = !(mesa && SDL_GetHintBoolean("G64_PROFILE_POOL", false));
-    printf("G64_V1 PROFILE %d %d\n", options.lean_memory_mode, !options.memory_priorities);
+    AppleProfile::trace = SDL_GetHintBoolean("CARTELLO_PROFILE_TRACE", false);
+    options.lean_memory_mode = mesa && SDL_GetHintBoolean("CARTELLO_PROFILE_LEAN", true);
+    options.memory_priorities = !(mesa && SDL_GetHintBoolean("CARTELLO_PROFILE_POOL", false));
+    printf("CARTELLO_V1 PROFILE %d %d\n", options.lean_memory_mode, !options.memory_priorities);
   }
   configure |= AppleProfile::trace;
 #endif
@@ -689,7 +689,7 @@ static bool init_apple_device(Vulkan::WSI &surface, const Context::SystemHandles
     return surface.init_simple(1, handles);
   if (!surface.init_context_from_platform(1, handles))
     return false;
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   if (AppleProfile::trace)
     AppleTrace::install(surface.get_context());
 #endif
@@ -736,9 +736,9 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
   }
   wsi->set_backbuffer_srgb(false);
 #ifdef __APPLE__
-  diagnostics = gfx_info.expected_driver && SDL_GetHintBoolean("G64_DIAGNOSTICS", false);
+  diagnostics = gfx_info.expected_driver && SDL_GetHintBoolean("CARTELLO_DIAGNOSTICS", false);
   test_present_failure = test_failure("present");
-  readback = diagnostics && SDL_GetHintBoolean("G64_READBACK", false);
+  readback = diagnostics && SDL_GetHintBoolean("CARTELLO_READBACK", false);
   field_index = 0;
   if (readback)
     wsi->set_extra_usage_flags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -747,7 +747,7 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
   auto get_proc = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
   if (!get_proc || !::Vulkan::Context::init_loader(get_proc))
     return "loader";
-#ifdef G64_KOSMICKRISP
+#ifdef CARTELLO_KOSMICKRISP
   if (!init_apple_device(*wsi, handles))
 #else
   if (!wsi->init_simple(1, handles))
@@ -762,7 +762,7 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
       return "surface";
     bool bundled = gfx_info.expected_driver == VK_DRIVER_ID_MESA_KOSMICKRISP &&
                    bundled_image("libvulkan.1.dylib") && bundled_image("libvulkan_kosmickrisp.dylib");
-#ifdef G64_INTERNAL_MOLTENVK
+#ifdef CARTELLO_INTERNAL_MOLTENVK
     if (gfx_info.expected_driver == VK_DRIVER_ID_MOLTENVK)
       bundled = bundled_image("libMoltenVK.dylib");
 #endif
@@ -804,7 +804,7 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
 #ifdef __APPLE__
   if (gfx_info.expected_driver) {
     const auto &queues = device.get_queue_info();
-    printf("G64_V1 GPU %u %u.%u.%u %s %s %s %s | %s | %s\n",
+    printf("CARTELLO_V1 GPU %u %u.%u.%u %s %s %s %s | %s | %s\n",
            unsigned(features.driver_id), VK_API_VERSION_MAJOR(props.apiVersion),
            VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion),
            processor->is_rdram_host_coherent() ? "import" : "copy", cache,
@@ -813,8 +813,8 @@ static const char *init_graphics(void *_window, GFX_INFO _gfx_info, const void *
            features.vk12_features.timelineSemaphore ? "timeline" : "fences",
            props.deviceName, features.vk12_props.driverInfo);
     if (diagnostics) {
-      printf("G64_V1 ALLOCATOR %s\n", device.get_context_options().lean_memory_mode ? "lean" : "normal");
-      printf("G64_V1 CAPS %u %u %u %u %u\n", features.vk11_props.subgroupSize,
+      printf("CARTELLO_V1 ALLOCATOR %s\n", device.get_context_options().lean_memory_mode ? "lean" : "normal");
+      printf("CARTELLO_V1 CAPS %u %u %u %u %u\n", features.vk11_props.subgroupSize,
              features.vk12_features.shaderInt8, features.enabled_features.shaderInt16,
              features.vk13_features.synchronization2, unsigned(device.get_swapchain_view().get_format()));
     }
@@ -854,7 +854,7 @@ const char *rdp_init(void *win, GFX_INFO info, const void *font, size_t size,
 
 void rdp_close() {
   if (graphics_ready && gfx_info.expected_driver) {
-    printf("G64_V1 WAITS %llu\n", (unsigned long long)rdram_waits);
+    printf("CARTELLO_V1 WAITS %llu\n", (unsigned long long)rdram_waits);
     fflush(stdout);
   }
   display_fps = false;
@@ -1093,7 +1093,7 @@ static void render_frame(Vulkan::Device &device) {
     cmd->end_render_pass();
   }
 #ifdef __APPLE__
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   const auto period = AppleProfile::readback_period;
 #else
   constexpr unsigned period = 30;
@@ -1112,11 +1112,11 @@ void rdp_set_vi_register(uint32_t reg, uint32_t value) {
 
 void rdp_render_frame() {
   auto &device = wsi->get_device();
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   const auto start = SDL_GetTicksNS();
 #endif
   render_frame(device);
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   AppleProfile::render_ns += SDL_GetTicksNS() - start;
 #endif
 }
@@ -1131,11 +1131,11 @@ bool rdp_update_screen() {
       props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
   if (android_pointer && wsi_platform->is_surface_valid()) {
 #endif
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
     const auto start = SDL_GetTicksNS();
 #endif
     bool success = wsi->end_frame() && wsi->begin_frame();
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
     AppleProfile::present_ns += SDL_GetTicksNS() - start;
 #endif
 #ifdef __APPLE__
@@ -1148,10 +1148,10 @@ bool rdp_update_screen() {
     }
 #ifdef __APPLE__
     if (diagnostics) {
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
       AppleProfile::sample(wsi->get_device(), field_index, rdram_waits);
 #endif
-      printf("G64_V1 FIELD %llu %llu %d\n", (unsigned long long)field_index++,
+      printf("CARTELLO_V1 FIELD %llu %llu %d\n", (unsigned long long)field_index++,
              (unsigned long long)SDL_GetTicksNS(), valid_scanout);
       fflush(stdout);
     }
@@ -1159,7 +1159,7 @@ bool rdp_update_screen() {
     if (gfx_info.expected_driver && valid_scanout && !first_present &&
         wsi->get_last_submitted_present_id()) {
       first_present = true;
-      puts("G64_V1 PRESENT");
+      puts("CARTELLO_V1 PRESENT");
       fflush(stdout);
     }
 #ifdef __ANDROID__
@@ -1193,7 +1193,7 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
   uint64_t stamp = rdram_tracker.conflict(address, length, write);
   if (stamp <= completed)
     return;
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   // Include the submission that resolves the hazard. Leave the common,
   // conflict-free path alone.
   const auto start = SDL_GetTicksNS();
@@ -1203,7 +1203,7 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
     processor->signal_timeline();
   ++rdram_waits;
   processor->wait_for_timeline(stamp);
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
   AppleProfile::conflict_ns += SDL_GetTicksNS() - start;
 #endif
 }
@@ -1438,14 +1438,14 @@ uint64_t rdp_process_commands(uint64_t now) {
     if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
       rdp_add_busy(RDP_SYNC_CLOCKS);
     } else if (command >= 0x08 && command <= 0x0F) {
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
       AppleProfile::triangles++;
 #endif
       rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                    rdp_pixel_clocks(rdp_triangle_pixels(
                        &rdp_device.cmd_data[2 * rdp_device.cmd_cur])));
     } else if (command == 0x24 || command == 0x25) { // TextureRectangle(Flip)
-#ifdef G64_PROFILE
+#ifdef CARTELLO_PROFILE
       AppleProfile::rectangles++;
 #endif
       rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +

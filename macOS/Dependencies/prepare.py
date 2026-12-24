@@ -96,7 +96,7 @@ def build(work):
                  if lib.name == driver else [])
     icd = json.loads(next(Path("stage/share/vulkan/icd.d").glob("kosmickrisp*.json")).read_text())
     icd["ICD"]["library_path"] = "../../../Frameworks/" + driver
-    (dest / "g64_kk.json").write_text(json.dumps(icd, indent=2) + "\n")
+    (dest / "cartello_kk.json").write_text(json.dumps(icd, indent=2) + "\n")
     licenses = dest / "Licenses"
     licenses.mkdir(exist_ok=True)
     shutil.copytree(Path(mesa) / "licenses", licenses / "Mesa", dirs_exist_ok=True)
@@ -123,6 +123,6 @@ def build(work):
 
 if __name__ == "__main__":
     CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="g64mesa-", dir="/private/tmp") as temp:
+    with tempfile.TemporaryDirectory(prefix="cartello-mesa-", dir="/private/tmp") as temp:
         os.chdir(temp)
         build(Path(temp))

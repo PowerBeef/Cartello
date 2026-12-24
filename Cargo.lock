@@ -943,6 +943,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "cartello"
+version = "1.2.8"
+dependencies = [
+ "bindgen",
+ "cc",
+ "clap",
+ "dirs",
+ "discord-rich-presence",
+ "encoding_rs",
+ "fatfs",
+ "futures",
+ "ggrs",
+ "jni 0.22.5",
+ "matchbox_socket",
+ "mimalloc",
+ "obfstr",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "open",
+ "postcard",
+ "quick-xml 0.43.0",
+ "rand 0.10.5",
+ "regex",
+ "reqwest",
+ "rfd",
+ "rustc-hash 2.1.5",
+ "rustls",
+ "sdl3-sys",
+ "sdl3-ttf-sys",
+ "semver",
+ "serde",
+ "serde-big-array",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2",
+ "slint",
+ "slint-build",
+ "spin_sleep",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "webpki-roots 1.0.12",
+ "winresource",
+ "zip",
+]
+
+[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2286,53 +2333,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
 dependencies = [
  "gl_generator",
-]
-
-[[package]]
-name = "gopher64"
-version = "1.2.8"
-dependencies = [
- "bindgen",
- "cc",
- "clap",
- "dirs",
- "discord-rich-presence",
- "encoding_rs",
- "fatfs",
- "futures",
- "ggrs",
- "jni 0.22.5",
- "matchbox_socket",
- "mimalloc",
- "obfstr",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "open",
- "postcard",
- "quick-xml 0.43.0",
- "rand 0.10.5",
- "regex",
- "reqwest",
- "rfd",
- "rustc-hash 2.1.5",
- "rustls",
- "sdl3-sys",
- "sdl3-ttf-sys",
- "semver",
- "serde",
- "serde-big-array",
- "serde_json",
- "sevenz-rust2",
- "sha2",
- "slint",
- "slint-build",
- "spin_sleep",
- "time",
- "tokio",
- "tokio-tungstenite",
- "webpki-roots 1.0.12",
- "winresource",
- "zip",
 ]
 
 [[package]]

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 RUNTIME = HERE.parents[1] / "target/vulkan/runtime"
 LIBS = {"libvulkan.1.dylib", "libvulkan_kosmickrisp.dylib", "libSPIRV-Tools.dylib"}
 VARIANTS = {"user", "internal", "profile"}
-MANIFEST = Path("Resources/vulkan/icd.d/g64_kk.json")
+MANIFEST = Path("Resources/vulkan/icd.d/cartello_kk.json")
 
 
 def require(ok, message):
@@ -37,7 +37,7 @@ def core_record(contents, variant):
     for path in sorted(inputs):
         digest.update(str(path.relative_to(root)).encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
-    binary = contents / "Frameworks/libgopher64.dylib"
+    binary = contents / "Frameworks/libcartello.dylib"
     return dict(variant=variant, source=digest.hexdigest(),
                 binary=hashlib.sha256(binary.read_bytes()).hexdigest())
 
@@ -47,7 +47,7 @@ def stage(contents):
     require(metadata["recipe"] == hashlib.sha256((HERE / "prepare.py").read_bytes()).hexdigest()
             and (HERE / "Vulkan.lock.json").read_bytes() == (RUNTIME / "Vulkan.lock.json").read_bytes(),
             "Build recipe changed. Run python3 macOS/Dependencies/prepare.py")
-    for name in LIBS | {"Vulkan.lock.json", "g64_kk.json"}:
+    for name in LIBS | {"Vulkan.lock.json", "cartello_kk.json"}:
         require(hashlib.sha256((RUNTIME / name).read_bytes()).hexdigest() == metadata["files"][name],
                 f"Invalid runtime checksum for {name}")
     for name in LIBS:
@@ -62,8 +62,8 @@ def stage(contents):
 def audit(contents, variant):
     frameworks = contents / "Frameworks"
     require(variant in VARIANTS, "Unknown build variant")
-    names = LIBS | {"libgopher64.dylib"}
-    identifier = "io.github.PowerBeef.gopher64-metal"
+    names = LIBS | {"libcartello.dylib"}
+    identifier = "io.github.powerbeef.cartello"
     if variant == "user":
         require(not any("moltenvk" in p.name.lower() for p in contents.rglob("*")),
                 "MoltenVK is reserved for internal builds")
@@ -78,12 +78,12 @@ def audit(contents, variant):
     require({p.name for p in frameworks.iterdir()} == names, "Unexpected framework inventory")
     # SDL itself embeds generic MoltenVK search paths. The per-driver cache
     # names identify the drivers actually compiled into our Rust allowlist.
-    core = (frameworks / "libgopher64.dylib").read_bytes()
+    core = (frameworks / "libcartello.dylib").read_bytes()
     require(b"kosmickrisp-pipelines.bin" in core and
             (b"moltenvk-pipelines.bin" in core) == (variant != "user"),
             "Core driver selection does not match the build variant")
     if variant == "user":
-        for name in ("Gopher64", "Gopher64Player"):
+        for name in ("Cartello", "CartelloPlayer"):
             require(b"moltenvk" not in (contents / "MacOS" / name).read_bytes().lower(),
                     f"Internal driver selection in public {name}")
     require((contents / "Resources/LICENSE.txt").is_file(), "Missing license")
@@ -98,8 +98,8 @@ def audit(contents, variant):
     for name, symbol in [("libvulkan.1.dylib", "_vkGetInstanceProcAddr"),
                          ("libvulkan_kosmickrisp.dylib", "_vk_icdGetInstanceProcAddr")]:
         require(symbol in read("nm", "-gU", frameworks / name).split(), f"{symbol} missing")
-    for path in [*(frameworks / n for n in names), contents / "MacOS/Gopher64",
-                 contents / "MacOS/Gopher64Player"]:
+    for path in [*(frameworks / n for n in names), contents / "MacOS/Cartello",
+                 contents / "MacOS/CartelloPlayer"]:
         require(not path.is_symlink() and "arm64" in read("lipo", "-archs", path).split(),
                 f"Unsafe or incompatible binary {path}")
         build = read("vtool", "-arch", "arm64", "-show-build", path)
@@ -116,8 +116,8 @@ def audit(contents, variant):
             if dep.startswith(("/System/Library/", "/usr/lib/", "@rpath/libswift")):
                 continue
             expected = {"@rpath/" + path.name}
-            if path.name == "Gopher64Player":
-                expected.add("@rpath/libgopher64.dylib")
+            if path.name == "CartelloPlayer":
+                expected.add("@rpath/libcartello.dylib")
             if path.name == "libvulkan_kosmickrisp.dylib":
                 expected.add("@loader_path/libSPIRV-Tools.dylib")
             require(dep in expected, f"Unexpected dependency {dep} in {path}")

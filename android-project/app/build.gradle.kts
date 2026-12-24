@@ -21,7 +21,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "io.github.gopher64.gopher64"
+    namespace = "io.github.powerbeef.cartello"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -31,7 +31,7 @@ android {
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "io.github.gopher64.gopher64"
+        applicationId = "io.github.powerbeef.cartello"
         minSdk = 33
         targetSdk = 37
         versionCode = semverToVersionCode(cargoPackageVersion())
@@ -106,7 +106,7 @@ android {
 }
 
 @Suppress("UNCHECKED_CAST")
-fun cargoPackageVersion(packageName: String = "gopher64"): String {
+fun cargoPackageVersion(packageName: String = "cartello"): String {
     val repoRoot = rootDir.parentFile
     val jsonText = providers.exec {
         workingDir(repoRoot)
@@ -247,8 +247,8 @@ val verifyNativeLibs = tasks.register("verifyNativeLibs") {
         val jniType = if (isRelease) "release" else "debug"
         val jniLibsFolder = File("$rootDir/app/src/$jniType/jniLibs")
         val required = mapOf(
-            "arm64-v8a" to listOf("libgopher64.so", "libSDL3.so", "libSDL3_ttf.so", "libvulkan_freedreno.so"),
-            "x86_64" to listOf("libgopher64.so", "libSDL3.so", "libSDL3_ttf.so"),
+            "arm64-v8a" to listOf("libcartello.so", "libSDL3.so", "libSDL3_ttf.so", "libvulkan_freedreno.so"),
+            "x86_64" to listOf("libcartello.so", "libSDL3.so", "libSDL3_ttf.so"),
         )
         val missing = required.flatMap { (abi, libs) ->
             libs.map { File(jniLibsFolder, "$abi/$it") }.filterNot { it.exists() }

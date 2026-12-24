@@ -1,7 +1,7 @@
-# gopher64 - Dutch (Netherlands) Translation
+# cartello - Dutch (Netherlands) Translation
 msgid ""
 msgstr ""
-"Project-Id-Version: gopher64\n"
+"Project-Id-Version: cartello\n"
 "POT-Creation-Date: 2026-11-18 13:39+0000\n"
 "PO-Revision-Date: 2026-05-11 12:00+0000\n"
 "Last-Translator: \n"
@@ -24,28 +24,13 @@ msgstr "Over"
 
 #: src/ui/gui/about_page.slint:36
 msgctxt "About"
-msgid "Wiki"
-msgstr "Wiki"
-
-#: src/ui/gui/about_page.slint:43
-msgctxt "About"
-msgid "Discord Server"
-msgstr "Discord-server"
+msgid "Documentation"
+msgstr "Documentatie"
 
 #: src/ui/gui/about_page.slint:50
 msgctxt "About"
 msgid "Source Code"
 msgstr "Broncode"
-
-#: src/ui/gui/about_page.slint:59
-msgctxt "About"
-msgid "Donate (via Patreon)"
-msgstr "Doneren (via Patreon)"
-
-#: src/ui/gui/about_page.slint:66
-msgctxt "About"
-msgid "Donate (via GitHub)"
-msgstr "Doneren (via GitHub)"
 
 #: src/ui/gui/appwindow.slint:178
 msgctxt "Menu"
@@ -378,11 +363,6 @@ msgstr "Sessie aanmaken"
 msgctxt "Netplay"
 msgid "Join Session"
 msgstr "Deelnemen aan een sessie"
-
-#: src/ui/gui/netplay_page.slint:58
-msgctxt "Netplay"
-msgid "Netplay Discord Channel"
-msgstr "Netplay-Discordkanaal"
 
 #: src/ui/gui/netplay_page.slint:65
 msgctxt "Netplay"

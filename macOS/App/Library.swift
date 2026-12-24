@@ -67,7 +67,7 @@ final class Library {
   private(set) var playing: Game?
   private(set) var ready = false
   private(set) var stopping = false
-  #if G64_INTERNAL
+  #if CARTELLO_INTERNAL
     var nextRenderer = Renderer.primary
   #endif
   private(set) var progress = LaunchProgress(requested: .primary)
@@ -90,12 +90,56 @@ final class Library {
     }
   }
 
-  init(store: URL = URL.applicationSupportDirectory.appending(path: "Gopher64 Metal/Library.json"))
-  {
+  // Import only the previous Mac app's library and game data. Never replace
+  // Cartello files or run an import for a test store or a portable session.
+  private static func importLegacyData(into root: URL) throws {
+    let manager = FileManager.default
+    let support = root.deletingLastPathComponent()
+    let marker = root.appending(path: ".imported-v1")
+    guard !manager.fileExists(atPath: marker.path) else { return }
+    let items = [
+      ("Gopher64 Metal/Library.json", "Library.json"),
+      ("gopher64/saves", "saves"),
+      ("gopher64/states", "states"),
+    ]
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    for (old, new) in items {
+      let source = support.appending(path: old)
+      let target = root.appending(path: new)
+      guard manager.fileExists(atPath: source.path), !manager.fileExists(atPath: target.path)
+      else { continue }
+      let staging = root.appending(path: ".import-" + UUID().uuidString)
+      defer { try? manager.removeItem(at: staging) }
+      try manager.copyItem(at: source, to: staging)
+      try manager.moveItem(at: staging, to: target)
+    }
+    try Data().write(to: marker, options: .atomic)
+  }
+
+  init(store customStore: URL? = nil) {
+    let root = URL.applicationSupportDirectory.appending(path: "Cartello")
+    let store = customStore ?? root.appending(path: "Library.json")
     self.store = store
-    let defaults = UserDefaults.standard.data(forKey: "playSettings")
+    let importPrevious =
+      customStore == nil
+      && ProcessInfo.processInfo.environment["CARTELLO_TEST_DATA"] == nil
+      && Bundle.main.executableURL.map {
+        !FileManager.default.fileExists(
+          atPath: $0.deletingLastPathComponent().appending(path: "portable.txt").path)
+      } == true
+    var defaults = UserDefaults.standard.data(forKey: "playSettings")
+    if importPrevious && defaults == nil {
+      let original = "io.github.PowerBeef.gopher64-metal"
+      defaults = UserDefaults.standard.persistentDomain(forName: original)?["playSettings"] as? Data
+      if let defaults { UserDefaults.standard.set(defaults, forKey: "playSettings") }
+    }
     settings =
       defaults.flatMap { try? JSONDecoder().decode(PlaySettings.self, from: $0) } ?? PlaySettings()
+    if importPrevious {
+      do { try Self.importLegacyData(into: root) } catch {
+        self.error = "Couldn’t import the previous library and saves. " + error.localizedDescription
+      }
+    }
     if FileManager.default.fileExists(atPath: store.path) {
       do { games = try JSONDecoder().decode([Game].self, from: Data(contentsOf: store)) } catch {
         self.error = "Couldn’t read the game library. \(error.localizedDescription)"
@@ -173,7 +217,7 @@ final class Library {
       showGame()
       return
     }
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       let renderer = nextRenderer
       nextRenderer = .primary
     #else
@@ -186,9 +230,9 @@ final class Library {
       return
     }
     let process = Process()
-    process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "Gopher64Player")
+    process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "CartelloPlayer")
     guard process.executableURL != nil else {
-      error = "Gopher64Player is missing from the app bundle."
+      error = "CartelloPlayer is missing from the app bundle."
       return
     }
     do {
@@ -255,7 +299,7 @@ final class Library {
         error = "Couldn’t open “\(game.name)”. Check the ROM and save directory."
       } else if normal && ["driver", "loader", "identity"].contains(reason) {
         error =
-          "Couldn’t start \(progress.requested.name) (\(reason)). Reinstall Gopher64 to restore the bundled graphics libraries."
+          "Couldn’t start \(progress.requested.name) (\(reason)). Reinstall Cartello to restore the bundled graphics libraries."
       } else if normal && (20...23).contains(status) {
         error = "\(progress.requested.name) stopped at \(reason). Existing saves were preserved."
       } else {
@@ -268,7 +312,7 @@ final class Library {
     playing = nil
     ready = false
     stopping = false
-    if ProcessInfo.processInfo.environment["G64_TEST_DATA"] == nil { NSApp.activate() }
+    if ProcessInfo.processInfo.environment["CARTELLO_TEST_DATA"] == nil { NSApp.activate() }
   }
 
   func dismissError() {
@@ -278,7 +322,7 @@ final class Library {
   func copyGraphicsDetails() {
     let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "local"
     let lines = [
-      "Gopher64 \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
+      "Cartello \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
       "Requested \(progress.requested.name)", progress.details,
       "Last failure " + (progress.failure ?? "none"),
     ]

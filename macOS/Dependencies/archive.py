@@ -19,14 +19,14 @@ def fingerprint(path):
 
 def archive():
     target = ROOT / "target"
-    app = target / "Gopher64.app"
-    name = "Gopher64-macOS-arm64"
+    app = target / "Cartello.app"
+    name = "Cartello-macOS-arm64"
     contents = app / "Contents"
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     record = core_record(contents, "user")
     require(record == json.loads((contents / "Resources/core.json").read_text()), "Rebuild this app first")
     audit(contents, "user")
-    require({f.name for f in (contents / "MacOS").iterdir()} == {"Gopher64", "Gopher64Player"},
+    require({f.name for f in (contents / "MacOS").iterdir()} == {"Cartello", "CartelloPlayer"},
             "Unexpected file in the executable directory")
     for path in app.rglob("*"):
         require(not path.is_symlink() and path.suffix.lower() not in
@@ -35,7 +35,7 @@ def archive():
     with TemporaryDirectory(dir=target) as tmp:
         folder = Path(tmp)
         output = folder / (name + ".zip")
-        # An AppleDouble ._g64_kk.json sidecar would look like a second ICD
+        # An AppleDouble ._cartello_kk.json sidecar would look like a second ICD
         # to the loader when expanded with a generic ZIP reader.
         subprocess.run(["ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, output],
                        check=True)

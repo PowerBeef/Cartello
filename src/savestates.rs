@@ -271,7 +271,7 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
 
     #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() && !rewind && !rollback {
-        println!("G64_V1 LOAD {}", if loaded { "ok" } else { "failed" });
+        println!("CARTELLO_V1 LOAD {}", if loaded { "ok" } else { "failed" });
     }
     if loaded {
         if rollback {

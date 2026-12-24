@@ -21,7 +21,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "Gopher64OpenDocumentsHandler"]
+    #[name = "CartelloOpenDocumentsHandler"]
     #[ivars = Ivars]
     struct OpenDocumentsHandler;
 
@@ -53,7 +53,7 @@ define_class!(
             let Some(list) = event.paramDescriptorForKeyword(KEY_DIRECT_OBJECT) else {
                 return;
             };
-            // Only the first file is used, Gopher64 runs one ROM at a time.
+            // Only the first file is used, Cartello runs one ROM at a time.
             let Some(url) = list
                 .descriptorAtIndex(1)
                 .and_then(|item| item.fileURLValue())
@@ -68,7 +68,7 @@ define_class!(
     }
 );
 
-/// Handles ROMs opened via Finder (double-click, "Open With") or `open -a Gopher64 <rom>`.
+/// Handles ROMs opened via Finder (double-click, "Open With") or `open -a Cartello <rom>`.
 ///
 /// macOS delivers these as an "open documents" Apple Event. Files opened this way
 /// get a sandbox extension, so the ROM can be read without extra permissions.

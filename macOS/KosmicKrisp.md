@@ -15,7 +15,7 @@ The experiment succeeded on an Apple M6. All twelve temporary player launches pa
 The user-facing option selects the Vulkan driver under the existing renderer. Keep the SwiftUI library, separate player, GameController, Core Haptics, Rust core, ParaLLEl-RDP, shaders and save format shared.
 
 ```text
-SwiftUI Library → one new Gopher64Player process per launch
+SwiftUI Library → one new CartelloPlayer process per launch
   → Rust video init → SDL3 Cocoa window → ParaLLEl-RDP / Granite / Volk
       ├─ default       → libMoltenVK.dylib → Metal
       └─ explicit test → libvulkan.1.dylib → sole bundled ICD → KosmicKrisp → Metal 4
@@ -73,14 +73,14 @@ This is the original design checklist. The [implementation report](KosmicKrisp-R
 - [ ] Preserve the existing binaries and resources. In the opted-in variant the relevant layout is
 
   ```text
-  Gopher64.app/Contents/
-    MacOS/Gopher64
-    MacOS/Gopher64Player
-    Frameworks/libgopher64.dylib
+  Cartello.app/Contents/
+    MacOS/Cartello
+    MacOS/CartelloPlayer
+    Frameworks/libcartello.dylib
     Frameworks/libMoltenVK.dylib
     Frameworks/libvulkan.1.dylib
     Frameworks/libvulkan_kosmickrisp.dylib
-    Resources/vulkan/icd.d/g64_kk.json
+    Resources/vulkan/icd.d/cartello_kk.json
     Resources/Licenses/…
   ```
 
@@ -105,7 +105,7 @@ This is the original design checklist. The [implementation report](KosmicKrisp-R
 
 - [ ] Add `macOS/Shared/Renderer.swift` with two stable values, `moltenvk` and `kosmickrisp`. Separate requested, available and active driver states. Compute availability from the build flag, platform and expected signed resources. Treat file presence as a preliminary check only.
 - [ ] In [Library.launch](App/Library.swift), snapshot the request with settings and controller assignments. Keep the current ROM and settings arguments. Add an optional validated renderer argument for the helper. A missing argument means MoltenVK. Reject unrecognized explicit values and unavailable experimental requests with a clear error.
-- [ ] In [Player.main](Player/Player.swift), update the exact argument-count check. Pass a small fixed-width enum through [Core.h](Player/Core.h) to [gopher64_play](../src/ui/apple.rs), versioning the entry point or rebuilding and verifying the pair together. Match the Rust and C widths. Store the selection in the session and nonserialized video runtime state. Resolve bundle paths from the helper executable, never the current directory. Do not use raw dylib paths as API inputs.
+- [ ] In [Player.main](Player/Player.swift), update the exact argument-count check. Pass a small fixed-width enum through [Core.h](Player/Core.h) to [cartello_play](../src/ui/apple.rs), versioning the entry point or rebuilding and verifying the pair together. Match the Rust and C widths. Store the selection in the session and nonserialized video runtime state. Resolve bundle paths from the helper executable, never the current directory. Do not use raw dylib paths as API inputs.
 - [ ] Leave [PlaySettings](Shared/Controls.swift), persisted library JSON and emulator save-state schemas unchanged. A new required Codable property could discard existing preferences during decoding. Keep the initial choice transient. If persistence is added later, use an independently versioned optional key and an explicit reset.
 
 **Exit when** an old two-argument launch still selects MoltenVK, bad input never starts the GPU, and old preferences and controller assignments round-trip.
@@ -144,7 +144,7 @@ This is the original design checklist. The [implementation report](KosmicKrisp-R
 
 - [ ] Return typed initialization failures through [SDL/TTF helpers](../src/ui.rs), [video](../src/ui/video.rs), [run_game](../src/device.rs), [run](../src/lib.rs) and the Apple bridge. Preserve cleanup for all other callers. Distinguish bad ROM, malformed request, SDL, driver load, identity, feature, surface, processor, font, cache and runtime device failures. Keep cache misses nonfatal. Do not unwind Rust or C++ exceptions across C.
 - [ ] Reserve player exit codes for compatibility with the existing `0` success, `1` content/general error and `2` invalid request. For example, use `20` for optional driver unavailable, `21` for mismatch or unsupported features, `22` for graphics initialization and `23` for fatal runtime failure. Record the actual failing stage and any Vulkan or SDL detail. Send bounded, versioned newline-delimited events on stdout. Keep human logs on stderr and drain both if piped.
-- [ ] Preserve `G64_READY` for controller-command readiness and `lastPlayed`. Add separate events for verified identity, graphics initialized, entry into game execution, first successful present and failure. Tag each child with an attempt ID. Emit the execution boundary **before** audio, input, storage initialization and CPU execution once video succeeds. Only a classified video failure returned before that boundary qualifies for a startup retry. Missing readiness alone proves nothing.
+- [ ] Preserve `CARTELLO_READY` for controller-command readiness and `lastPlayed`. Add separate events for verified identity, graphics initialized, entry into game execution, first successful present and failure. Tag each child with an attempt ID. Emit the execution boundary **before** audio, input, storage initialization and CPU execution once video succeeds. Only a classified video failure returned before that boundary qualifies for a startup retry. Missing readiness alone proves nothing.
 - [ ] In [Library.swift](App/Library.swift), reconcile stdout completion and process termination before acting. Retain the current process identity guard. Closing stdin, Stop, library quit or user cancellation always suppress retries. Reap a failed helper and release its pipes and gamepad ownership before starting any replacement. Provide a cancellable startup timeout with diagnostic details. Treat a crash, hang or ambiguous exit as unsafe to replay automatically.
 - [ ] In `rdp_close`, make partially created resources safe to release once. Track event-watch registration, font handles, processor, cache validity, surface, WSI and SDL ownership. Clear the last frame and haptics. A fatal in-game error must stop GPU submission, preserve valid existing saves, avoid an automatic replacement state and report the last known phase.
 

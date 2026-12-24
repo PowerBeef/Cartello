@@ -24,7 +24,7 @@ pub mod vru;
 
 use crate::savestates;
 
-pub const APP_ID: &str = "io.github.gopher64.gopher64";
+pub const APP_ID: &str = "io.github.powerbeef.cartello";
 
 pub fn install_default_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -240,10 +240,15 @@ pub fn get_dirs() -> Dirs {
                 cache_dir: portable_dir.unwrap().join("portable_data").join("cache"),
             }
         } else {
+            let folder = if cfg!(target_os = "macos") {
+                "Cartello"
+            } else {
+                "cartello"
+            };
             Dirs {
-                config_dir: dirs::config_dir().unwrap().join("gopher64"),
-                data_dir: dirs::data_dir().unwrap().join("gopher64"),
-                cache_dir: dirs::cache_dir().unwrap().join("gopher64"),
+                config_dir: dirs::config_dir().unwrap().join(folder),
+                data_dir: dirs::data_dir().unwrap().join(folder),
+                cache_dir: dirs::cache_dir().unwrap().join(folder),
             }
         }
     }

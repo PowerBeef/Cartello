@@ -2,17 +2,17 @@ import GameController
 import SwiftUI
 
 @main
-struct Gopher64: App {
+struct Cartello: App {
   @State private var library = Library()
 
   var body: some Scene {
-    Window("Gopher64", id: "library") {
+    Window("Cartello", id: "library") {
       LibraryWindow(library: library)
         .frame(minWidth: 800, minHeight: 520)
         .onOpenURL { url in library.add([url], play: true) }
         .onAppear { library.pads.start() }
         .alert(
-          "Gopher64",
+          "Cartello",
           isPresented: Binding(
             get: { library.error != nil }, set: { if !$0 { library.error = nil } }
           )
@@ -89,7 +89,7 @@ struct LibraryWindow: View {
         }
         .font(.callout).foregroundStyle(.secondary).buttonStyle(.plain).padding(17)
       }
-      .navigationTitle("Gopher64")
+      .navigationTitle("Cartello")
     } detail: {
       Group {
         if library.section == .controllers {

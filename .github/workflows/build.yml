@@ -1,4 +1,4 @@
-name: Rust
+name: Cartello builds
 permissions:
   contents: read
   actions: read
@@ -73,13 +73,13 @@ jobs:
         run: |
           cargo build --profile ${{ env.BUILD_PROFILE }} -v --target=${{ matrix.target }}
           mkdir output
-          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/gopher64 output/gopher64-${{ matrix.arch }}
+          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/cartello output/cartello-${{ matrix.arch }}
       - name: Upload file
         if: ${{ github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-${{ matrix.arch }}
-          path: output/gopher64-${{ matrix.arch }}
+          name: cartello-${{ matrix.arch }}
+          path: output/cartello-${{ matrix.arch }}
           archive: false
 
   build-windows:
@@ -141,7 +141,7 @@ jobs:
         run: |
           cargo build --profile ${{ env.BUILD_PROFILE }} -v --target=${{ matrix.target }}
           mkdir output
-          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/gopher64.exe output/gopher64-${{ matrix.arch }}.exe
+          cp target/${{ matrix.target }}/${{ env.BUILD_DIR }}/cartello.exe output/cartello-${{ matrix.arch }}.exe
         env:
           CC: clang-cl
           CXX: clang-cl
@@ -150,8 +150,8 @@ jobs:
         id: upload-unsigned-artifact
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-${{ matrix.arch }}
-          path: output/gopher64-${{ matrix.arch }}.exe
+          name: cartello-${{ matrix.arch }}
+          path: output/cartello-${{ matrix.arch }}.exe
           archive: true
       - name: SignPath
         if: ${{ github.ref_type == 'tag' }}
@@ -159,8 +159,8 @@ jobs:
         with:
           api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
           organization-id: "${{ secrets.SIGNPATH_ORG_ID }}"
-          project-slug: "gopher64"
-          artifact-configuration-slug: "gopher64-${{ matrix.arch }}"
+          project-slug: "cartello"
+          artifact-configuration-slug: "cartello-${{ matrix.arch }}"
           signing-policy-slug: "release-signing"
           github-artifact-id: "${{ steps.upload-unsigned-artifact.outputs.artifact-id }}"
           wait-for-completion: true
@@ -170,8 +170,8 @@ jobs:
         if: ${{ github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-${{ matrix.arch }}
-          path: output-signed/gopher64-${{ matrix.arch }}.exe
+          name: cartello-${{ matrix.arch }}
+          path: output-signed/cartello-${{ matrix.arch }}.exe
           archive: false
           overwrite: true
 
@@ -223,7 +223,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          app=target/Gopher64.app
+          app=target/Cartello.app
           contents="$app/Contents"
           python3 macOS/Dependencies/package.py check "$contents" user
           python3 macOS/Dependencies/package.py audit "$contents" user
@@ -232,20 +232,20 @@ jobs:
           done
           # Developer ID signing changes the core hash before sealing Resources.
           python3 macOS/Dependencies/package.py record "$contents" user
-          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_child.plist "$contents/MacOS/Gopher64Player"
+          codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_child.plist "$contents/MacOS/CartelloPlayer"
           codesign -f --timestamp --options runtime -s "$SIGN_IDENTITY" --entitlements data/macos/entitlements_prod.plist "$app"
           team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
           python3 -B macOS/Dependencies/archive.py
-          xcrun notarytool submit --wait --apple-id "$APPLE_ID" --team-id "$team" --password "$APPLE_APP_PASSWORD" target/Gopher64-macOS-arm64.zip
+          xcrun notarytool submit --wait --apple-id "$APPLE_ID" --team-id "$team" --password "$APPLE_APP_PASSWORD" target/Cartello-macOS-arm64.zip
           xcrun stapler staple "$app"
           python3 -B macOS/Dependencies/archive.py
-          mv target/Gopher64-macOS-arm64.zip target/gopher64-macos-aarch64.zip
+          mv target/Cartello-macOS-arm64.zip target/cartello-macos-aarch64.zip
       - name: Upload the verified macOS archive
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-macos-aarch64
-          path: target/gopher64-macos-aarch64.zip
+          name: cartello-macos-aarch64
+          path: target/cartello-macos-aarch64.zip
           archive: false
           if-no-files-found: error
 
@@ -280,7 +280,7 @@ jobs:
           cat <<EOF > keystore.properties
           storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}
           keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
-          keyAlias=gopher64
+          keyAlias=cartello
           storeFile=keystore.jks
           EOF
       - name: Build
@@ -290,21 +290,21 @@ jobs:
           ./gradlew assemble${{ env.BUILD_PROFILE == 'release' && 'Release' || 'Debug' }}
           ./gradlew bundle${{ env.BUILD_PROFILE == 'release' && 'Release' || 'Debug' }}
           mkdir output
-          cp app/build/outputs/apk/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.apk output/gopher64-android.apk
-          cp app/build/outputs/bundle/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.aab output/gopher64-android.aab
+          cp app/build/outputs/apk/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.apk output/cartello-android.apk
+          cp app/build/outputs/bundle/${{ env.BUILD_DIR }}/app-${{ env.BUILD_DIR }}.aab output/cartello-android.aab
       - name: Upload apk
         if: ${{ github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-android-apk
-          path: android-project/output/gopher64-android.apk
+          name: cartello-android-apk
+          path: android-project/output/cartello-android.apk
           archive: false
       - name: Upload aab
         if: ${{ github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
-          name: gopher64-android-aab
-          path: android-project/output/gopher64-android.aab
+          name: cartello-android-aab
+          path: android-project/output/cartello-android.aab
           archive: false
 
   collect-artifacts:
@@ -323,21 +323,9 @@ jobs:
           path: release-artifacts
       - name: Remove android aab
         run: |
-          rm -f release-artifacts/gopher64-android.aab
+          rm -f release-artifacts/cartello-android.aab
       - name: Add files to release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
           files: release-artifacts/*
-      - name: Setup butler
-        uses: remarkablegames/setup-butler@v3
-      - name: Upload to itch.io
-        run: |
-          butler push release-artifacts/gopher64-linux-x86_64 loganmc10/gopher64:linux-x86_64 --userversion ${GITHUB_REF_NAME#v}
-          butler push release-artifacts/gopher64-linux-aarch64 loganmc10/gopher64:linux-aarch64 --userversion ${GITHUB_REF_NAME#v}
-          butler push release-artifacts/gopher64-windows-x86_64.exe loganmc10/gopher64:windows-x86_64 --userversion ${GITHUB_REF_NAME#v}
-          butler push release-artifacts/gopher64-windows-aarch64.exe loganmc10/gopher64:windows-aarch64 --userversion ${GITHUB_REF_NAME#v}
-          butler push release-artifacts/gopher64-macos-aarch64.zip loganmc10/gopher64:macos-aarch64 --userversion ${GITHUB_REF_NAME#v}
-          butler push release-artifacts/gopher64-android.apk loganmc10/gopher64:android --userversion ${GITHUB_REF_NAME#v}
-        env:
-          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}

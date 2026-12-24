@@ -2,7 +2,7 @@ import Foundation
 
 enum Renderer: String, CaseIterable, Sendable {
   case kosmickrisp
-  #if G64_INTERNAL
+  #if CARTELLO_INTERNAL
     case moltenvk
   #endif
 
@@ -11,7 +11,7 @@ enum Renderer: String, CaseIterable, Sendable {
   var name: String {
     switch self {
     case .kosmickrisp: "KosmicKrisp"
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       case .moltenvk: "MoltenVK"
     #endif
     }
@@ -20,7 +20,7 @@ enum Renderer: String, CaseIterable, Sendable {
   var driverID: UInt32 {
     switch self {
     case .kosmickrisp: 28
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       case .moltenvk: 14
     #endif
     }
@@ -47,11 +47,11 @@ enum Renderer: String, CaseIterable, Sendable {
       return manager.isReadableFile(atPath: file.path)
         && file.resolvingSymlinksInPath().standardizedFileURL.path == file.path
     }
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       if self == .moltenvk { return local("Frameworks/libMoltenVK.dylib") }
     #endif
     let directory = root.appending(path: "Resources/vulkan/icd.d")
-    let manifest = "g64_kk.json"
+    let manifest = "cartello_kk.json"
     guard local("Frameworks/libvulkan.1.dylib"),
       local("Frameworks/libvulkan_kosmickrisp.dylib"),
       local("Frameworks/libSPIRV-Tools.dylib"),
@@ -70,7 +70,7 @@ enum Renderer: String, CaseIterable, Sendable {
 
   // The library and other players never inherit a session's overrides.
   func environment(_ inherited: [String: String]) -> [String: String] {
-    let diagnostics = inherited["G64_DIAGNOSTICS"] == "1"
+    let diagnostics = inherited["CARTELLO_DIAGNOSTICS"] == "1"
     var result = inherited.filter { key, _ in
       if diagnostics
         && [
@@ -111,9 +111,9 @@ struct LaunchProgress {
 
   mutating func receive(_ line: String) {
     guard line.utf8.count <= 1024 else { return }
-    if line == "G64_READY" {
+    if line == "CARTELLO_READY" {
       ready = true
-    } else if line.hasPrefix("G64_V1 GPU ") {
+    } else if line.hasPrefix("CARTELLO_V1 GPU ") {
       let parts = line.components(separatedBy: " | ")
       let fields = parts[0].split(separator: " ")
       guard parts.count == 3, fields.count == 8,
@@ -124,14 +124,14 @@ struct LaunchProgress {
         "\(requested.name) · \(parts[2])", "\(parts[1]) · Vulkan \(fields[3])",
         "Memory \(fields[4]) · Pipeline cache \(fields[5])", "\(fields[6]) · \(fields[7])",
       ].joined(separator: "\n")
-    } else if line == "G64_V1 RUNNING" {
+    } else if line == "CARTELLO_V1 RUNNING" {
       entered = true
-    } else if line == "G64_V1 PRESENT" {
+    } else if line == "CARTELLO_V1 PRESENT" {
       presented = true
-    } else if line == "G64_V1 LOAD ok" {
+    } else if line == "CARTELLO_V1 LOAD ok" {
       loaded = true
-    } else if line.hasPrefix("G64_V1 ERROR ") {
-      let stage = String(line.dropFirst("G64_V1 ERROR ".count))
+    } else if line.hasPrefix("CARTELLO_V1 ERROR ") {
+      let stage = String(line.dropFirst("CARTELLO_V1 ERROR ".count))
       if !stage.isEmpty && stage.allSatisfy({ $0.isLetter || $0 == "-" }) {
         failure = stage
       }

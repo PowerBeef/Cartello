@@ -1,7 +1,7 @@
-# Adding translations to Gopher64
-1. Copy and modify the `gopher64.pot` file in this directory with your translations.
-2. Rename it to `gopher64.po` and put it here:
-`data/translations/<lang>/LC_MESSAGES/gopher64.po`
+# Adding translations to Cartello
+1. Copy and modify the `cartello.pot` file in this directory with your translations.
+2. Rename it to `cartello.po` and put it here:
+`data/translations/<lang>/LC_MESSAGES/cartello.po`
 
 See [here](https://docs.slint.dev/latest/docs/slint/guide/development/translations/#translating-strings) for more details on creating a .po file. I recommend using a program like [poedit](https://poedit.com) to create the .po file from the template.
 

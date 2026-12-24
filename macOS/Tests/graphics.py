@@ -12,27 +12,27 @@ import time
 
 from smoke import video_test
 
-APP = Path(__file__).resolve().parents[2] / "target/internal/Gopher64.app"
+APP = Path(__file__).resolve().parents[2] / "target/internal/Cartello.app"
 DRIVERS = {"moltenvk": "14", "kosmickrisp": "28"}
 
 
 def run(app, game, driver, root, fields=180, readback=True, extra=None, options=None,
         warmup=0, load=False, save=False, timeout=60, expected_fault=None, uncapped=False,
         legacy=False):
-    if not (root / ".g64-test").is_file() or not root.resolve().is_relative_to(
+    if not (root / ".cartello-test").is_file() or not root.resolve().is_relative_to(
             Path(tempfile.gettempdir()).resolve()):
         raise ValueError("Use a marked temporary directory")
-    helper = app / "Contents/MacOS/Gopher64Player"
+    helper = app / "Contents/MacOS/CartelloPlayer"
     settings = dict(upscale=2, crt=False, vsync=True, widescreen=False, fullscreen=False,
                     integer_scaling=False, ssaa=False, overclock=False, rewind=False,
                     volume=0.0, players=1, deadzone=10.0, rumble=False, swapAB=False, keyboardOnly=True)
     settings.update(options or {})
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("G64_", "VK_", "MESA_", "GRANITE_", "PARALLEL_RDP_", "SDL_VULKAN"))}
-    env.update(G64_TEST_DATA=str(root), G64_DIAGNOSTICS="1", G64_READBACK=str(int(readback)))
+           if not k.startswith(("CARTELLO_", "VK_", "MESA_", "GRANITE_", "PARALLEL_RDP_", "SDL_VULKAN"))}
+    env.update(CARTELLO_TEST_DATA=str(root), CARTELLO_DIAGNOSTICS="1", CARTELLO_READBACK=str(int(readback)))
     env.update(extra or {})
     if expected_fault:
-        env["G64_TEST_FAULT"] = expected_fault[0]
+        env["CARTELLO_TEST_FAULT"] = expected_fault[0]
     # Keep driver logs and game state local and disposable.
     log = root / "player.log"
     start = time.monotonic()
@@ -71,12 +71,12 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                     raise TimeoutError(f"Player timed out after {len(stamps)} measured fields")
                 if line is None:
                     break
-                if "VK_LOADER_LAYERS_ENABLE" in env and not line.startswith("G64"):
+                if "VK_LOADER_LAYERS_ENABLE" in env and not line.startswith("CARTELLO"):
                     stream.write(line + "\n")
                 # With no debug messenger the Khronos layer may use stdout.
                 if len(errors) < 5 and any(marker in line for marker in ("VUID-", "Validation Error", "SYNC-HAZARD")):
                     errors.append(line[:400])
-                if line == "G64_READY":
+                if line == "CARTELLO_READY":
                     timings["ready"] = t
                     progress_deadline = time.monotonic() + 15
                     if uncapped:
@@ -86,7 +86,7 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                         process.stdin.write(chr(2))
                         process.stdin.flush()
                     continue
-                if not line.startswith("G64_V1 "):
+                if not line.startswith("CARTELLO_V1 "):
                     continue
                 kind, *parts = line.split()[1:]
                 if kind == "GPU":
@@ -229,7 +229,7 @@ def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / ".g64-test").touch()
+        (root / ".cartello-test").touch()
         if args.roms:
             games = sorted(g for g in args.roms.iterdir() if g.suffix.lower() in (".z64", ".n64", ".v64", ".bin"))
             if not games:
@@ -255,7 +255,7 @@ def main():
                             extra["PARALLEL_RDP_SMALL_TYPES"] = "0"
                         session = root / f"{number}-{n}-{driver}"
                         session.mkdir()
-                        (session / ".g64-test").touch()
+                        (session / ".cartello-test").touch()
                         # Share the per-driver caches only, never prior sessions' saves.
                         if not args.fresh_cache:
                             (root / "cache").mkdir(exist_ok=True)

@@ -156,13 +156,15 @@ fn setup_callbacks(
                 &netplay_read_sender_create_session,
                 &close_ping_tx_create_session,
             );
-            manage_websocket(
+            if !manage_websocket(
                 &create_lobby_tasks,
                 netplay_read_sender_create_session.clone(),
                 netplay_write_receiver_create_session.resubscribe(),
                 close_ping_rx_create_session.resubscribe(),
                 weak.clone(),
-            );
+            ) {
+                return;
+            }
 
             create_session(
                 netplay_write_sender_create_session.clone(),
@@ -280,11 +282,8 @@ fn setup_callbacks(
         close_connections(&netplay_write_sender, &netplay_read_sender, &close_ping_tx);
     });
 
-    app.on_netplay_discord_button_clicked(move || {
-        open_uri("https://discord.gg/JyW6ZgBUyS");
-    });
     app.on_netplay_feedback_button_clicked(move || {
-        open_uri("https://github.com/gopher64/gopher64/discussions/453");
+        open_uri("https://github.com/PowerBeef/Cartello/issues");
     });
 }
 
@@ -308,11 +307,19 @@ fn manage_websocket(
     mut netplay_write_receiver: tokio::sync::broadcast::Receiver<Option<NetplayLobbyMessage>>,
     mut close_receiver: tokio::sync::broadcast::Receiver<()>,
     weak: slint::Weak<AppWindow>,
-) {
-    let mut request = std::env::var("NETPLAY_SERVER_URL")
-        .unwrap_or("wss://netplay.gopher64.com".to_string())
-        .into_client_request()
-        .unwrap();
+) -> bool {
+    let server = std::env::var("CARTELLO_NETPLAY_SERVER_URL")
+        .or_else(|_| std::env::var("NETPLAY_SERVER_URL"));
+    let Some(mut request) = server.ok().and_then(|url| url.into_client_request().ok()) else {
+        if let Some(handle) = weak.upgrade() {
+            handle.invoke_netplay_close();
+            handle.invoke_show_message(
+                "Set CARTELLO_NETPLAY_SERVER_URL to a compatible lobby URL before starting Cartello.".into(),
+                true,
+            );
+        }
+        return false;
+    };
 
     let mut hasher = sha2::Sha256::new();
     let now = std::time::SystemTime::now()
@@ -420,6 +427,7 @@ fn manage_websocket(
             });
         }
     });
+    true
 }
 
 fn update_sessions(
@@ -920,13 +928,15 @@ fn setup_join_window(
     lobby_tasks: &Mutex<JoinSet<()>>,
 ) {
     close_connections(&netplay_write_sender, &netplay_read_sender, &close_ping_tx);
-    manage_websocket(
+    if !manage_websocket(
         lobby_tasks,
         netplay_read_sender.clone(),
         netplay_write_receiver.resubscribe(),
         close_ping_rx.resubscribe(),
         app.as_weak(),
-    );
+    ) {
+        return;
+    }
 
     app.set_netplay_pending_refresh(true);
 

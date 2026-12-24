@@ -1,6 +1,6 @@
 # KosmicKrisp on Apple silicon • Research and test results
 
-> **Current renderer policy** — The [public Mac app](README.md#graphics) uses KosmicKrisp exclusively. MoltenVK is the [internal comparison driver](README.md#internal-comparison-build). This document records the earlier development work.
+> **Current renderer policy** — The [public Mac app](README.md#graphics) uses KosmicKrisp exclusively. MoltenVK is the [internal comparison driver](README.md#internal-comparison-build). This document records experiments from before the Cartello rename. Historical filenames identify the binaries measured at that time.
 
 **24 December 2026 UTC** · [Implementation plan](KosmicKrisp.md) · [Current native app](README.md)
 

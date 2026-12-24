@@ -76,9 +76,10 @@ impl Session {
 pub fn test_root() -> Option<&'static std::path::Path> {
     static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let path = std::fs::canonicalize(std::env::var_os("G64_TEST_DATA")?).ok()?;
+        let path = std::fs::canonicalize(std::env::var_os("CARTELLO_TEST_DATA")?).ok()?;
         let tmp = std::env::temp_dir().canonicalize().ok()?;
-        (path != tmp && path.starts_with(tmp) && path.join(".g64-test").is_file()).then_some(path)
+        (path != tmp && path.starts_with(tmp) && path.join(".cartello-test").is_file())
+            .then_some(path)
     })
     .as_deref()
 }
@@ -98,7 +99,7 @@ pub fn driver_files(driver: u32) -> Option<(&'static str, &'static str)> {
 /// The Swift helper passes two NUL-terminated UTF-8 strings and three callbacks
 /// valid until this function returns. Called once, on the main thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gopher64_play_v2(
+pub unsafe extern "C" fn cartello_play_v2(
     path: *const c_char,
     settings: *const c_char,
     driver: u32,
@@ -120,13 +121,13 @@ pub unsafe extern "C" fn gopher64_play_v2(
     if !matches!(settings.upscale, 1 | 2 | 4 | 8) || !(1..=4).contains(&settings.players) {
         return 2;
     }
-    let mut args = Args::parse_from(["Gopher64", "--", path]);
-    if std::env::var_os("G64_TEST_DATA").is_some() {
+    let mut args = Args::parse_from(["Cartello", "--", path]);
+    if std::env::var_os("CARTELLO_TEST_DATA").is_some() {
         if test_root().is_none() {
             return 2;
         }
         args.rng_seed = Some(64);
-        args.disable_expansion_pak = Some(std::env::var_os("G64_TEST_4MB").is_some());
+        args.disable_expansion_pak = Some(std::env::var_os("CARTELLO_TEST_4MB").is_some());
     }
     args.apple = Some(Session {
         callbacks: Callbacks {
@@ -148,7 +149,7 @@ pub unsafe extern "C" fn gopher64_play_v2(
                 .get_ref()
                 .and_then(|error| error.downcast_ref::<ui::video::GraphicsFailure>())
             {
-                println!("G64_V1 ERROR {}", failure.stage);
+                println!("CARTELLO_V1 ERROR {}", failure.stage);
                 return failure.status;
             }
             eprintln!("{e}");

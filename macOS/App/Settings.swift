@@ -6,7 +6,7 @@ struct Preferences: View {
 
   var body: some View {
     Form {
-      #if G64_INTERNAL
+      #if CARTELLO_INTERNAL
         Section {
           Picker("Renderer for next game", selection: $library.nextRenderer) {
             Text("KosmicKrisp (Default)").tag(Renderer.kosmickrisp)
@@ -50,13 +50,13 @@ struct Preferences: View {
       }
       Button("Restore Defaults") {
         library.settings = PlaySettings()
-        #if G64_INTERNAL
+        #if CARTELLO_INTERNAL
           library.nextRenderer = .primary
         #endif
       }
     }
     .formStyle(.grouped)
-    #if G64_INTERNAL
+    #if CARTELLO_INTERNAL
       .frame(width: 520, height: 654)
     #else
       .frame(width: 475, height: 548)

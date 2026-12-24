@@ -21,12 +21,12 @@
 
     <application
         android:icon="@mipmap/ic_launcher"
-        android:label="Gopher64"
+        android:label="Cartello"
         android:appCategory="game"
         android:hardwareAccelerated="true">
         <activity android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:name=".SlintActivity" android:exported="true">
-            <meta-data android:name="android.app.lib_name" android:value="gopher64" />
+            <meta-data android:name="android.app.lib_name" android:value="cartello" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

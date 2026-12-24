@@ -75,7 +75,7 @@ pub fn run_game(
     ui::video::init(device, netplay_config.is_some())?;
     #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() {
-        println!("G64_V1 RUNNING");
+        println!("CARTELLO_V1 RUNNING");
     }
     ui::audio::init(device);
     ui::input::init(device, netplay_config.is_some());
@@ -135,7 +135,10 @@ pub fn run_game(
     cpu::run(device);
     #[cfg(target_os = "macos")]
     if device.ui.apple.is_some() && ui::apple::test_root().is_some() {
-        println!("G64_V1 AUDIO_EMPTY {}", device.ui.audio.starvation_count);
+        println!(
+            "CARTELLO_V1 AUDIO_EMPTY {}",
+            device.ui.audio.starvation_count
+        );
     }
 
     retroachievements::unload_game(discord_watch_tx, discord_handle);

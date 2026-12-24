@@ -292,7 +292,10 @@ pub fn init_rich_presence(
     game_image_url: String,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut client = discord_rich_presence::DiscordIpcClient::new("1395482226463870986");
+        let Ok(app_id) = std::env::var("CARTELLO_DISCORD_APP_ID") else {
+            return;
+        };
+        let mut client = discord_rich_presence::DiscordIpcClient::new(&app_id);
         let timestamps = discord_rich_presence::activity::Timestamps::new().start(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

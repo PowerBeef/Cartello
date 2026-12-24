@@ -24,7 +24,7 @@ def check(value, message):
 
 def initialize(root):
     root.mkdir(exist_ok=True)
-    (root / ".g64-test").touch()
+    (root / ".cartello-test").touch()
     rom = root / "RDP test.z64"
     rom.write_bytes(video_test(fill=True))
     return rom
@@ -32,7 +32,7 @@ def initialize(root):
 
 def state_matrix(app, root, small):
     game = initialize(root)
-    extra = {"G64_TEST_4MB": "1"} if small else {}
+    extra = {"CARTELLO_TEST_4MB": "1"} if small else {}
     session = dict(app=app, game=game, root=root, fields=100, extra=extra, save=True)
     clean = {}
     for driver in DRIVERS:
@@ -81,10 +81,10 @@ def isolation(app, root):
     shutil.copytree(app, local)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", local], check=True)
     path = local / "Contents"
-    helper = path / "MacOS/Gopher64Player"
-    manifest = path / "Resources/vulkan/icd.d/g64_kk.json"
+    helper = path / "MacOS/CartelloPlayer"
+    manifest = path / "Resources/vulkan/icd.d/cartello_kk.json"
     original = manifest.read_bytes()
-    env = dict(os.environ, G64_TEST_DATA=str(root), VK_DRIVER_FILES="/invalid", SDL_VULKAN_LIBRARY="/invalid")
+    env = dict(os.environ, CARTELLO_TEST_DATA=str(root), VK_DRIVER_FILES="/invalid", SDL_VULKAN_LIBRARY="/invalid")
 
     def rejected(driver, code):
         # A valid Swift settings object, so failures happen before game startup.
@@ -96,7 +96,7 @@ def isolation(app, root):
             args.append(driver)
         proc = subprocess.run(args, env=env,
                               capture_output=True, text=True, timeout=10)
-        check(proc.returncode == code and "G64_V1 RUNNING" not in proc.stdout,
+        check(proc.returncode == code and "CARTELLO_V1 RUNNING" not in proc.stdout,
               f"Bad request not rejected cleanly: {proc.returncode} {proc.stdout[:150]}")
 
     rejected("unknown", 2)
