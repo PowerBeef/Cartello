@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="880" height="268" viewBox="0 0 880 268" role="img" aria-labelledby="title desc">
+<title id="title">Playing in Cartello</title><desc id="desc">Save states. Keep a checkpoint before a tricky jump or a boss. 10 slots per game. Rewind. Missed the turn? Go back and try it again. Enable before launch. Offline cheats. Search the built-in catalog or add GameShark codes. 679 cartridge versions.</desc>
+<defs><linearGradient id="navy" x2=".82" y2="1"><stop stop-color="#102e40"/><stop offset="1" stop-color="#071422"/></linearGradient>
+<clipPath id="edge"><rect x="0" y="0" width="880" height="268" rx="24" fill="white" /></clipPath></defs>
+<g clip-path="url(#edge)">
+<rect x="0" y="0" width="880" height="268" rx="24" fill="url(#navy)" />
+<rect x="24" y="24" width="268" height="220" rx="18" fill="#102637" stroke="#63efda" stroke-opacity=".36"/>
+<rect x="48" y="24" width="220" height="3" rx="1.5" fill="#63efda" />
+<rect x="44" y="45" width="46" height="46" rx="13.34" fill="#63efda" fill-opacity=".10" stroke="#63efda" stroke-opacity=".4"/><path transform="translate(53.2 54.2) scale(1.15)" d="M4 3h12l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8 3v6h8V3M7 21v-7h10v7" stroke="#63efda" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="46" y="126" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f4fcff" text-anchor="start">Save states</text>
+<text x="46" y="155" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">Keep a checkpoint before</text>
+<text x="46" y="177" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">a tricky jump or a boss.</text>
+<text x="46" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">10 slots per game</text>
+<rect x="306" y="24" width="268" height="220" rx="18" fill="#102637" stroke="#91c6ff" stroke-opacity=".36"/>
+<rect x="330" y="24" width="220" height="3" rx="1.5" fill="#91c6ff" />
+<rect x="326" y="45" width="46" height="46" rx="13.34" fill="#91c6ff" fill-opacity=".10" stroke="#91c6ff" stroke-opacity=".4"/><path transform="translate(335.2 54.2) scale(1.15)" d="M11 5 2 12l9 7ZM21 5l-9 7 9 7Z" stroke="#91c6ff" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="328" y="126" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f4fcff" text-anchor="start">Rewind</text>
+<text x="328" y="155" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">Missed the turn? Go back</text>
+<text x="328" y="177" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">and try it again.</text>
+<text x="328" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">Enable before launch</text>
+<rect x="588" y="24" width="268" height="220" rx="18" fill="#102637" stroke="#ffc36c" stroke-opacity=".36"/>
+<rect x="612" y="24" width="220" height="3" rx="1.5" fill="#ffc36c" />
+<rect x="608" y="45" width="46" height="46" rx="13.34" fill="#ffc36c" fill-opacity=".10" stroke="#ffc36c" stroke-opacity=".4"/><path transform="translate(617.2 54.2) scale(1.15)" d="M13.5 2 4 14h6.5L10 22l10-13h-7Z" stroke="#ffc36c" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="610" y="126" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f4fcff" text-anchor="start">Offline cheats</text>
+<text x="610" y="155" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">Search the built-in catalog</text>
+<text x="610" y="177" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#c1d5e4" text-anchor="start">or add GameShark codes.</text>
+<text x="610" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffc36c" text-anchor="start">679 cartridge versions</text>
+<rect x="0.5" y="0.5" width="879" height="267" rx="23.5" fill="none" stroke="#a2e4ee" stroke-opacity=".16"/>
+</g></svg>

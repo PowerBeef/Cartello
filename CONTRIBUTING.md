@@ -50,6 +50,8 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 
 To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root. Keep the README logo and Mac icon PNGs together with the source artwork. Both full and Swift-only builds regenerate all ten icon sizes. The package audit checks the app’s icon reference, the complete size set and the 1024-pixel image against the Mac icon PNG.
 
+After updating the icon, controller illustration or published replay table, run `python3 -B docs/brand/generate.py` to refresh the [README graphics](docs/brand). Check the wide and narrow layouts together. The [memory chart](README.md#performance) reads the stock and optimized KosmicKrisp columns from the [matched replays](macOS/KosmicKrisp-Retest.md#throughput-and-physical-footprint). Keep the chart description in the README in sync with the data.
+
 ## Choose checks for the change
 
 | Change | Suggested verification |

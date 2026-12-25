@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="518" viewBox="0 0 400 518" role="img" aria-labelledby="title desc">
+<title id="title">KosmicKrisp memory comparison</title><desc id="desc">Median player memory in MiB, stock to optimized. Indiana Jones 935.2 to 654.4. GoldenEye 007 821.3 to 582.6. World Driver Championship 820.1 to 563.8. Killer Instinct Gold 963.9 to 667.5.</desc>
+<defs><linearGradient id="navy" x2=".82" y2="1"><stop stop-color="#102e40"/><stop offset="1" stop-color="#071422"/></linearGradient>
+<clipPath id="edge"><rect x="0" y="0" width="400" height="518" rx="24" fill="white" /></clipPath></defs>
+<g clip-path="url(#edge)">
+<rect x="0" y="0" width="400" height="518" rx="24" fill="url(#navy)" />
+<text x="24" y="44" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="25" font-weight="700" fill="#f4fcff" text-anchor="start">Player memory by game</text>
+<text x="24" y="71" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="500" fill="#c1d5e4" text-anchor="start">Median footprint in MiB · Lower is better</text>
+<rect x="24" y="89" width="22" height="10" rx="5" fill="#91c6ff" />
+<text x="55" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">Stock</text>
+<rect x="136" y="89" width="22" height="10" rx="5" fill="#63efda" />
+<text x="167" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">Optimized</text>
+<text x="24" y="150" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#f4fcff" text-anchor="start">Indiana Jones</text>
+<text x="376" y="150" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#ffc36c" text-anchor="end">−280.8 MiB</text>
+<rect x="24" y="165" width="271.21" height="12" rx="5" fill="#91c6ff" />
+<text x="305.21" y="176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">935.2</text>
+<rect x="24" y="187" width="189.78" height="12" rx="5" fill="#63efda" />
+<text x="223.78" y="198" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">654.4</text>
+<rect x="24" y="219" width="352" height="1" rx="0" fill="#234354" />
+<text x="24" y="246" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#f4fcff" text-anchor="start">GoldenEye 007</text>
+<text x="376" y="246" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#ffc36c" text-anchor="end">−238.7 MiB</text>
+<rect x="24" y="261" width="238.18" height="12" rx="5" fill="#91c6ff" />
+<text x="272.18" y="272" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">821.3</text>
+<rect x="24" y="283" width="168.95" height="12" rx="5" fill="#63efda" />
+<text x="202.95" y="294" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">582.6</text>
+<rect x="24" y="315" width="352" height="1" rx="0" fill="#234354" />
+<text x="24" y="342" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#f4fcff" text-anchor="start">World Driver Championship</text>
+<text x="376" y="342" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#ffc36c" text-anchor="end">−256.3 MiB</text>
+<rect x="24" y="357" width="237.83" height="12" rx="5" fill="#91c6ff" />
+<text x="271.83000000000004" y="368" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">820.1</text>
+<rect x="24" y="379" width="163.5" height="12" rx="5" fill="#63efda" />
+<text x="197.5" y="390" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">563.8</text>
+<rect x="24" y="411" width="352" height="1" rx="0" fill="#234354" />
+<text x="24" y="438" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#f4fcff" text-anchor="start">Killer Instinct Gold</text>
+<text x="376" y="438" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#ffc36c" text-anchor="end">−296.4 MiB</text>
+<rect x="24" y="453" width="279.53" height="12" rx="5" fill="#91c6ff" />
+<text x="313.53" y="464" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#91c6ff" text-anchor="start">963.9</text>
+<rect x="24" y="475" width="193.57" height="12" rx="5" fill="#63efda" />
+<text x="227.57" y="486" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63efda" text-anchor="start">667.5</text>
+<rect x="0.5" y="0.5" width="399" height="517" rx="23.5" fill="none" stroke="#a2e4ee" stroke-opacity=".16"/>
+</g></svg>
