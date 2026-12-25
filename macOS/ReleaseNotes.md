@@ -1,21 +1,34 @@
-# Cartello 1.0 for Apple silicon
+# Cartello 1.0 — First public release
 
-**Requires macOS 27 or later on Apple silicon**
+**Apple silicon · macOS 27 or later · Version 1.0.0 · Build 3**
 
-Cartello runs Nintendo 64 games you supply. The Mac app includes a resizable library, keyboard input, native gamepad profiles and the KosmicKrisp graphics driver. It includes no games or commercial box art.
+Welcome to Cartello, a Nintendo 64 emulator built for Apple silicon Macs. This independent hard fork of [Gopher64](https://github.com/gopher64/gopher64) brings a native SwiftUI library and macOS controller support to your games.
 
-Download **Cartello-macOS-arm64.zip** and its matching SHA-256 file below. [Verify the download](Release.md#install-and-recover), then drag Cartello to Applications. **Cartello-source.zip** includes both pinned submodules for building from source.
+Cartello runs ParaLLEl-RDP through [Mesa’s KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html), a Vulkan driver built on Metal 4.
 
-- Use **Cartello → Check for Updates…** to review a new release. Automatic checks run daily from the library and can be turned off in **Settings → Software Update**.
-- Add files or a folder from the File menu. Cartello remembers read-only access. Use **Locate Game** if a file moves or its drive needs authorization.
-- Existing players should [back up their data](README.md#library-and-saves) before upgrading. Use **File → Import Previous Data** for earlier installations. Existing saves and manual covers take precedence.
-- In-game saves and states are replaced only after writing the new file. If a save is pending, leave the game open, restore disk space or permissions and choose **Game → Retry Failed Saves**.
-- Cover downloads are optional and off by default. Enabling them sends requests based on cartridge code and region to GitHub. Custom covers and downloaded thumbnails work offline.
-- Right-click a game and choose **Cheats…** for offline cheats and custom GameShark codes. Use **Pause → Cheats** while playing. Keep a clean backup of your saves.
-- Use **⌘4** to configure controllers. Exposed controls vary by model, firmware and connection mode. Some devices lack separate C inputs or rumble.
+## Play your first game
 
-## Known limits
+1. [Download Cartello for Mac](https://github.com/PowerBeef/Cartello/releases/download/v1.0.0/Cartello-macOS-arm64.zip). Unzip the signed and notarized app and drag it to **Applications**.
+2. Open Cartello and drag your own game files or a folder into the library. Cartello reads them in place. Games and commercial covers are not included.
+3. Click a game to play in full screen. Press **Esc** or tap your controller’s **Shortcut Button** to pause.
 
-Compatibility varies by game. An opening sequence or an automated input replay cannot establish that a game is playable to completion. Use unencrypted ZIP or 7Z archives with a single cartridge for predictable matching. Games with a shared product code may also share cover art. External volumes must be connected to play their games. Existing unsandboxed preferences or Transfer Pak paths may need to be selected or configured again.
+## Explore Cartello 1.0
 
-See [installation and recovery](Release.md#install-and-recover) and [report a problem](https://github.com/PowerBeef/Cartello/issues/new/choose). Include your build number, macOS version, Mac model and a short reproduction. Keep ROMs, saves and identifying data private.
+- **Personalize your library.** Switch between grid and list, mark favorites and see recently played games. Choose your own covers or enable automatic downloads in **Settings → Library**. This optional feature sends the cartridge code and region to GitHub. Downloaded covers work offline.
+- **Set up your controls.** Play with a keyboard or connect up to four controllers. Press **⌘4** to remap buttons, adjust stick sensitivity and save a profile for each controller.
+- **Pick up where you left off.** Use the pause menu to save or load a state in any of ten slots, take a screenshot or adjust the volume. Enable rewind in **Settings → Gameplay** before you play.
+- **Browse cheats offline.** Search 10,909 entries across 679 cartridge versions or add your own GameShark codes.
+
+## Known limitations
+
+Compatibility varies by game. You may notice a brief pause the first time Cartello prepares graphics for a scene. Controller features depend on the model and connection mode. For ZIP and 7Z files, use one game per unencrypted archive.
+
+[See Cartello in action](https://github.com/PowerBeef/Cartello#readme) · [Mac guide](https://github.com/PowerBeef/Cartello/blob/main/macOS/README.md) · [Report a problem](https://github.com/PowerBeef/Cartello/issues/new/choose)
+
+## Verify the download
+
+Compare the Mac ZIP with its [SHA-256 checksum](https://github.com/PowerBeef/Cartello/releases/download/v1.0.0/Cartello-macOS-arm64.zip.sha256).
+
+`0ab2909ff0de539b000c5d168e6d857727f8baa70cd3e41c44d84eb6ce7cc512`
+
+For developers, the [source archive](https://github.com/PowerBeef/Cartello/releases/download/v1.0.0/Cartello-source.zip) includes both pinned submodules.

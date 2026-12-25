@@ -1,17 +1,18 @@
 # Cartello releases
 
-[Cartello **1.0**](https://github.com/PowerBeef/Cartello/releases/tag/v1.0.0) shipped as build 3 and uses version `1.0.0` in Cargo, the app bundle and the update feed. Match the reviewed commit to the `v1.0.0` tag. For each subsequent release, review the notes and increase both the version and the build number.
+[Cartello **1.0**](https://github.com/PowerBeef/Cartello/releases/tag/v1.0.0), the first public release, shipped as build 3. It uses version `1.0.0` in Cargo, the app bundle and the update feed. Match the reviewed commit to the `v1.0.0` tag. For each subsequent release, review the notes and increase both the version and the build number.
 
 The public app targets Apple silicon and macOS 27 or later. Keep the only public renderer, KosmicKrisp, in the ZIP. A release draft remains private until a maintainer approves the actual downloaded bytes. Only a clean, reviewed tag can qualify for distribution.
 
 ## Install and recover
 
-1. Download the Mac ZIP and its matching SHA-256 file from the [official releases](https://github.com/PowerBeef/Cartello/releases). In the download folder run `shasum -a 256 -c Cartello-macOS-arm64.zip.sha256`. A mismatch means stop and download the pair again.
-2. Expand the ZIP, move the whole app to Applications and open it normally. If macOS refuses the signature, keep the old version and report the build number. Leave Gatekeeper enabled.
-3. Before upgrading, quit both the player and library. Back up the entire [Cartello data folder](README.md#library-and-saves) elsewhere. Keep your game files and older build separately.
-4. On the first sandboxed launch, use **File → Import Previous Data** for an older support folder. Add your games folder again to authorize it. If only one game has moved, right-click its entry and choose **Locate Game**. Reopen an existing save, create a state in a spare slot and relaunch before retiring the old folder.
-5. If a save fails, keep the game open. Free space or restore write permission and choose **Game → Retry Failed Saves**. The player retries pending files on orderly shutdown. Closing it while a write is still failing discards that unsaved progress. A previous file remains intact if replacement failed. Force Stop can lose pending changes.
-6. To roll back, quit Cartello, keep a copy of the current data and reinstall the previous trusted version. Restore a matching backup to a separate, empty folder with the app closed. Never overwrite the only copy. Library access may require selecting the original folder again.
+1. Download the Mac ZIP and its matching SHA-256 file from the [official releases](https://github.com/PowerBeef/Cartello/releases). In the download folder, run `shasum -a 256 -c Cartello-macOS-arm64.zip.sha256`. If verification fails, download both files again.
+2. Unzip the app, drag **Cartello.app** to **Applications** and open it. If macOS rejects the signature, leave Gatekeeper enabled and [report the problem](https://github.com/PowerBeef/Cartello/issues/new/choose).
+3. Drag your games or a folder into the library. Cartello reads the files in place. If a drive is offline, reconnect it. If a file moves, right-click its library entry and choose **Locate Game**.
+
+**Back up your progress.** Quit Cartello and copy the [Cartello data folder](README.md#library-and-saves) to a safe location. Back up your game files separately.
+
+**If a save fails**, keep the game open. Free up space or restore write access, then choose **Game → Retry Failed Saves**. Closing the game while a write is still failing can lose unsaved progress.
 
 ## Local checks
 

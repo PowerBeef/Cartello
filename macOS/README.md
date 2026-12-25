@@ -38,7 +38,7 @@ In **Settings → Software Update**, you can check the installed version, see th
 
 Official releases use [Sparkle](https://sparkle-project.org/documentation/) to verify the signed release feed and the Mac ZIP before extraction. Save data, controller profiles and custom covers stay outside the app. For a manual reinstall, see [installation and recovery](Release.md#install-and-recover).
 
-A local build without the release public key checks the [GitHub releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and offers **View Release**. Install the official build once to receive in-app upgrades. Internal comparison, profiling, portable and automated test sessions skip update checks.
+A local build without the release public key checks the [GitHub releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and offers **View Release**. The official build can install future updates directly in the app. Internal comparison, profiling, portable and automated test sessions skip update checks.
 
 ## Pause menu
 
@@ -89,7 +89,7 @@ Cartello checks for an exact regional front first, then a shared front in the sa
 
 **Right-click a game → Change Cover…** to choose a PNG, JPEG, HEIC, WebP or TIFF image. Your choice takes priority and stays with the game’s file location. **Reset Cover** removes only the custom thumbnail and restores the automatic cover or cartridge. The original image stays untouched.
 
-**Settings → Library → Download covers automatically** is off by default. Once enabled, Cartello requests individual static PNG files on GitHub by cartridge code, which can reveal the game being requested. Your ROMs, filenames and local paths stay on this Mac. Downloads need no account or API key and pause in Low Data Mode. The library clears obsolete cover caches on upgrade and keeps newly downloaded thumbnails available offline.
+**Settings → Library → Download covers automatically** is off by default. Once enabled, Cartello requests individual static PNG files on GitHub by cartridge code, which can reveal the game being requested. Your ROMs, filenames and local paths stay on this Mac. Downloads need no account or API key and pause in Low Data Mode. Downloaded thumbnails stay available offline.
 
 ## Window size and display scaling
 
@@ -192,14 +192,6 @@ If an import is canceled, the unfinished scan adds nothing. Each selected game o
 For cleanup, quit the app and remove only the downloaded thumbnail folder listed above. This keeps manual choices and saves. To keep the cache empty, turn off automatic downloads first.
 
 Cartello accepts games from 4 KiB to 256 MiB. ZIP and 7Z inputs are capped at 512 MiB and 4,096 members. Use an unencrypted archive with one game. The first supported file wins, even if its header is invalid. The library checks the boot header. The player checks the actual expanded length and supported byte order. State archives are limited to 512 MiB and 16 members. Expanded device, saves, graphics and achievement data are limited to 384, 256, 64 and 64 MiB respectively. Only load trusted states.
-
-### Moving from Gopher64 Metal
-
-For a sandboxed upgrade, first quit the previous app. Use **File → Import Previous Data**. In the folder picker use **⇧⌘G** to navigate to `~/Library/Application Support`. Select the old `Cartello` folder, or repeat with `Gopher64 Metal` for the library and `gopher64` for game data. This copies missing save files, states and custom thumbnails and adds missing games. It skips symbolic links, keeps existing entries and does not copy access tokens, preferences or transfer-device configuration. Import again after fixing permissions if necessary.
-
-On its first normal launch, when it has access, Cartello looks in `~/Library/Application Support/` for `Gopher64 Metal/Library.json`, `gopher64/saves` and `gopher64/states`. It copies each item only if the corresponding Cartello destination is missing. It leaves the originals in place and skips existing directories without merging their contents. It also imports previous play settings if Cartello has none.
-
-The imported library still points to the original game locations. If you moved your games when renaming the checkout, use **Locate Game** on the existing entry to keep its metadata. A fresh Cartello checkout does not require the old project directory.
 
 ## Build
 

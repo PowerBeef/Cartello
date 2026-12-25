@@ -1,3 +1,3 @@
-Cartello 1.0 brings your Nintendo 64 library to Apple silicon. Play with a keyboard or controller, save and resume from the pause menu, and browse cheats offline.
+Cartello 1.0 is the first public release of our Nintendo 64 emulator for Apple silicon Macs running macOS 27 or later.
 
-Requires macOS 27 or later. Bring your own games. Back up your saves before importing data from an earlier build.
+Add your own games to the library and play with a keyboard or controller. Press Esc to save or load a state, take a screenshot or browse cheats offline.

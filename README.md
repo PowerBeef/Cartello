@@ -30,7 +30,7 @@
   <a href="#start-playing">Get started</a> &nbsp;·&nbsp;
   <a href="#the-pause-menu">Pause menu</a> &nbsp;·&nbsp;
   <a href="#controllers">Controllers</a> &nbsp;·&nbsp;
-  <a href="#what-changed-on-mac">Mac optimizations</a> &nbsp;·&nbsp;
+  <a href="#built-for-apple-silicon">Mac optimizations</a> &nbsp;·&nbsp;
   <a href="#help-and-feedback">Help</a>
 </p>
 
@@ -38,9 +38,7 @@
 
 1. **Install Cartello.** Unzip the [signed and notarized app](https://github.com/PowerBeef/Cartello/releases/latest/download/Cartello-macOS-arm64.zip) and drag **Cartello.app** to Applications. The graphics driver is included.
 2. **Add your games.** Drag files or a folder into the library. Cartello reads Z64, V64, N64, BIN, ZIP and 7Z files in place. Games and commercial covers are not included.
-3. **Pick a game.** Click its cover to play in full screen. Press <kbd>⌥ Return</kbd> to switch to a window. The library stays open while you play.
-
-**Moving from Gopher64 Metal?** [Back up your saves](macOS/README.md#library-and-saves), then use **File → Import Previous Data**. Cartello [copies missing data](macOS/README.md#moving-from-gopher64-metal) and leaves the originals in place.
+3. **Pick a game.** Click its library entry to play in full screen. Press <kbd>⌥ Return</kbd> to switch to a window. The library stays open while you play.
 
 ### Make the library yours
 
@@ -85,7 +83,7 @@ The **Nintendo Switch Online N64 controller** maps directly, including the rear 
 
 Press <kbd>⌘4</kbd>, choose a player and click a button on the illustration to remap it. Customize stick sensitivity, dead zones, inversion and rumble. Cartello saves your changes in a [separate profile](macOS/README.md#controller-profiles) and preserves the automatic layout.
 
-## What changed on Mac
+## Built for Apple silicon
 
 **ParaLLEl-RDP → Vulkan → KosmicKrisp → Metal 4**
 
@@ -93,7 +91,7 @@ Cartello keeps Gopher64’s ParaLLEl-RDP renderer. It sends Vulkan commands thro
 
 **Display.** Choose native, 2×, 4× or 8× internal resolution independently of macOS display scaling. Turn on the optional CRT filter for a softer picture.
 
-**Memory and performance.** Cartello reuses video buffers and shares emulated memory with the GPU when possible. In [four matched replays on an Apple M6](macOS/KosmicKrisp-Retest.md#throughput-and-physical-footprint), the optimized KosmicKrisp configuration used **239–296 MiB less memory** per game and delivered **3.4% higher uncapped throughput** overall than Cartello’s earlier configuration. Results vary by game and Mac.
+**Memory and performance.** Cartello reuses video buffers and shares emulated memory with the GPU when possible. In [four matched replays on an Apple M6](macOS/KosmicKrisp-Retest.md#throughput-and-physical-footprint), the optimized KosmicKrisp configuration used **239–296 MiB less memory** per game and delivered **3.4% higher uncapped throughput** overall than the stock configuration. Results vary by game and Mac.
 
 **Updates.** The official app checks for [signed updates](macOS/README.md#software-updates) while the library is idle. Review and install them when ready, or choose **Cartello → Check for Updates…**.
 
