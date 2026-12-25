@@ -63,6 +63,19 @@ class ReleaseTests(unittest.TestCase):
                     release.distribute(version, "1")
             execute.assert_not_called()
 
+    def test_signed_entitlements_use_xml_and_reject_unexpected_grants(self):
+        app = Path("Cartello.app")
+        for kind in ("child", "prod"):
+            grants = (ROOT / f"data/macos/entitlements_{kind}.plist").read_bytes()
+            with patch.object(release.subprocess, "check_output", return_value=grants) as display:
+                release.verify_entitlements(app, kind)
+                display.assert_called_once_with("codesign", "-d", "--entitlements", "-", "--xml", app)
+                extra = plistlib.loads(grants)
+                extra["com.apple.security.get-task-allow"] = True
+                display.return_value = plistlib.dumps(extra)
+                with self.assertRaisesRegex(SystemExit, "Unexpected signed entitlements"):
+                    release.verify_entitlements(app, kind)
+
     def test_notarization_checks_apple_status_and_submitted_bytes(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(release, "command") as run:
             folder = Path(temp)

@@ -154,6 +154,13 @@ def notarize(private, profile, asc_profile):
             "Apple's notarization log does not match the submitted archive")
 
 
+def verify_entitlements(item, kind):
+    # Without --xml codesign prints a human-readable dictionary on macOS 27.
+    grants = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", item])
+    expected = (ROOT / f"data/macos/entitlements_{kind}.plist").read_bytes()
+    require(plistlib.loads(grants) == plistlib.loads(expected), "Unexpected signed entitlements")
+
+
 def distribute(tag, build):
     check_tag(tag, build)
     evidence = verify_build(build)
@@ -176,9 +183,7 @@ def distribute(tag, build):
     for item, kind in [(CONTENTS / "MacOS/CartelloPlayer", "child"), (APP, "prod")]:
         command(*base, "--entitlements", f"data/macos/entitlements_{kind}.plist", item)
     for item, kind in [(CONTENTS / "MacOS/CartelloPlayer", "child"), (APP, "prod")]:
-        grants = subprocess.check_output(["codesign", "-d", "--entitlements", "-", item])
-        expected = (ROOT / f"data/macos/entitlements_{kind}.plist").read_bytes()
-        require(plistlib.loads(grants) == plistlib.loads(expected), "Unexpected signed entitlements")
+        verify_entitlements(item, kind)
     command("codesign", "--verify", "--strict", "--deep", "-R=anchor apple generic and "
             "certificate leaf[field.1.2.840.113635.100.6.1.13] exists", APP)
     # Preserve the exact private symbols before submission. CI may clean the
