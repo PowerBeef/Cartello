@@ -1,6 +1,6 @@
 # Cartello on macOS 27+
 
-[Play](#run-and-play) · [Covers](#game-covers) · [Controllers](#controllers) · [Saves](#library-and-saves) · [Build](#build) · [Troubleshooting](#troubleshooting) · [Verify](#verify) · [Package](#package-the-public-app)
+[Play](#run-and-play) · [Updates](#software-updates) · [Covers](#game-covers) · [Controllers](#controllers) · [Saves](#library-and-saves) · [Build](#build) · [Troubleshooting](#troubleshooting) · [Verify](#verify) · [Package](#package-the-public-app)
 
 ## Run and play
 
@@ -30,6 +30,16 @@ Cartello remembers each file’s location. **Show in Finder** reveals the origin
 
 **Settings → Display → Start games in full screen** is on by default. Cartello keeps your saved choice. Press **⌥Return** to change modes for the current game only. In full screen, the pointer hides after three seconds without movement during play. Moving the mouse or opening the pause menu brings it back.
 
+## Software updates
+
+Cartello checks for stable Mac releases once a day while the library is active. The notice waits until you’ve returned from your game, imports have finished and any save warnings have been addressed. Select **Review Update…** to read what changed. Choose **Install Update** and then **Install and Relaunch** when you’re ready. **Later** dismisses the notice until the next scheduled check. You can also check manually from **Cartello → Check for Updates…**. If you minimize the installer, choose **Cartello → Show Update…**.
+
+In **Settings → Software Update**, you can check the installed version, see the last check and turn automatic checks off. Checks contact GitHub for release information. They never send game names, controller details, library contents or saves. Automatic checks don’t download the app. A failed background check retries after an hour while the library is active. You can keep playing offline.
+
+Official releases use [Sparkle](https://sparkle-project.org/documentation/) to verify the signed release feed and the Mac ZIP before extraction. Save data, controller profiles and custom covers stay outside the app. For a manual reinstall, see [installation and recovery](Release.md#install-and-recover).
+
+A local build without the release public key checks the [GitHub releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and offers **View Release**. Install the official build once to receive in-app upgrades. Internal comparison, profiling, portable and automated test sessions skip update checks.
+
 ## Pause menu
 
 Press **Esc** or tap the **Shortcut Button** to pause the game. The default is usually Select, View, Minus or the Options input reported by macOS. On the Switch Online N64 controller it’s ZR. See [automatic layouts](#automatic-controller-layouts) or change it under **Controllers → Buttons → Shortcuts**. Hold the button with another control to use the [existing shortcuts](#keyboard-and-shortcuts).
@@ -49,10 +59,27 @@ You can also click the controls. The menu opens on **Resume**. Confirmations ope
 - **Save State** writes the paused game to the selected slot (0–9). The slot shows its last save time. The menu asks before replacing an existing state.
 - **Load State** is available for occupied slots. Confirm to load and resume. Keep playing from the current state if a load fails.
 - **Take Screenshot** saves the game image as a PNG at the selected aspect ratio, without the menu, desktop, FPS counter or CRT filter. Choose **Game → Show Screenshots** in either window to open the folder in Finder.
+- **[Cheats](#offline-cheats)** changes the codes saved for the current cartridge. Use left and right to turn pages.
 - **Quick Settings** changes volume, frame rate display, fast forward and controller rumble for this session. Controller mappings and Rumble Pak requirements still apply. For future launches, use the library’s Settings window.
 - **Return to Library** asks before closing the game. Save first if you want to keep your exact position. The player finishes pending writes before closing.
 
 Enable rewind in **Settings → Gameplay** before starting a game.
+
+## Offline cheats
+
+Cartello includes 10,909 cheats across 679 cartridge versions from the [existing catalog](../data/cheats.json). The library matches both header checksums and the region after converting the cartridge’s byte order. Renaming a file keeps the same choices. Two copies with the same identifier share a profile. ZIP and 7Z games use the same header check. Cheats need no download, account or network connection.
+
+1. **Make a clean save first.** Keep a backup of your [in-game saves](#library-and-saves) and a spare state slot. Some codes change progress permanently or conflict with each other.
+2. In the library, right-click the game and choose **Cheats…**. Search names, notes or values. Check a code or choose a value from its menu. **Enabled** filters the list. Click **Save** to keep your changes or **Cancel** to discard them.
+3. While playing, open **Pause → Cheats**. Use the D-pad or stick to move, left and right to turn pages, A to toggle or choose a value, and B to go back. The same [pause controls](#pause-menu) work with the keyboard and mouse. Changes here save immediately and apply when you resume. For codes that run at startup, enable them before launching the game.
+4. Some codes require the **GameShark button**. Choose **Press GameShark Button** on the Cheats page or press **⌘G** during play. This sends a single press to all enabled button codes.
+5. To stop applying codes, use **Disable All**. Loading a state keeps your current selections. Turning cheats off cannot undo earlier changes to game memory or a save file. For a clean session, disable cheats, restart the game and restore a clean save if needed.
+
+### Custom GameShark codes
+
+If the catalog has no exact match, Cartello leaves the list empty. In the library’s Cheats sheet, click **+**, enter a name and paste up to 128 lines in `XXXXXXXX YYYY` format using hexadecimal digits. Add the code, check it when ready and click **Save**. Use the menu beside a custom entry to edit or delete it. A cartridge with both checksum words zero has no usable profile identifier.
+
+Supported types include byte and halfword writes (80, 81, A0, A1), GameShark button writes (88, 89), comparisons (D0–D3) and repeated writes (50). Use codes for your exact game revision. Syntax and address checks cannot verify that a code produces the intended effect. Netplay and hardcore sessions disable cheats.
 
 ## Game covers
 
@@ -145,6 +172,7 @@ A distribution-signed app stores files in its sandbox. For the table below, repl
 | --- | --- |
 | Game locations, favorites and play history | `~/Library/Application Support/Cartello/Library.json` |
 | Read-only file and folder bookmarks | `~/Library/Application Support/Cartello/Library.access.json` |
+| Cheat selections and custom codes | `~/Library/Application Support/Cartello/Cheats/` |
 | Custom cover thumbnails | `~/Library/Application Support/Cartello/Covers/` |
 | Downloaded n64-tools thumbnails | `~/Library/Caches/Cartello/Covers/` |
 | In-game saves and Controller Paks | `~/Library/Application Support/Cartello/saves/` |
@@ -153,7 +181,11 @@ A distribution-signed app stores files in its sandbox. For the table below, repl
 
 To back up your progress, copy the **Cartello** folder in Application Support. Back up the games themselves separately. Each app variant keeps its own play settings in macOS preferences.
 
-Cartello reads existing `config.json` Transfer Pak paths and `cheats.json` selections without rewriting either file. Sessions with no selected cheats skip the bundled cheat catalog. Cartridge writes and state snapshots complete in order before the player closes. State files retain the `device`, `saves`, `rdp_state` and `ra_state` members. An offline session carries existing achievement bytes through saves and rewind without advancing progress.
+Cartello reads existing `config.json` Transfer Pak paths and `cheats.json` selections without rewriting either file. Saving a cheat profile takes precedence over the legacy selections for that cartridge only, including when all cheats are off. The player skips the bundled catalog when no cheats are selected. Cartridge writes and state snapshots complete in order before the player closes. State files retain the `device`, `saves`, `rdp_state` and `ra_state` members. An offline session carries existing achievement bytes through saves and rewind without advancing progress.
+
+Cartello queues cartridge updates within one second of emulated time from the first write. Pausing, loading a slot or rewinding commits pending cartridge data first. If a write fails, keep the game open, restore access or free space and use **Game → Retry Failed Saves**. A pending write blocks loading and rewinding until the retry succeeds. Force Stop can still lose uncommitted progress.
+
+Loading a state restores the cartridge memory that the game saw at that point. It leaves newer on-disk progress alone until the game writes again. That includes in-game autosaves. Loading a slot also starts a fresh rewind history. Keep a backup before experimenting with older slots or cheats.
 
 If an import is canceled, the unfinished scan adds nothing. Each selected game or folder gets a local bookmark. A separate, temporary grant goes to the player over its private input pipe. **Locate Game** renews access to a single entry and keeps the old manual thumbnail as a backup. Adding the original folder again can reauthorize several games at once. Bookmarks are private and machine-specific. Leave them out of support reports.
 
@@ -192,7 +224,7 @@ python3.14 --version
 /opt/homebrew/opt/llvm/bin/llvm-config --version
 ```
 
-The [preparation script](Dependencies/prepare.py) checks the LLVM version against [Vulkan.lock.json](Dependencies/Vulkan.lock.json). The first build needs network access to fetch Rust and graphics dependencies and compiles Mesa locally. Later builds reuse `target/vulkan/runtime`.
+The [preparation script](Dependencies/prepare.py) checks the LLVM version against [Vulkan.lock.json](Dependencies/Vulkan.lock.json). The first build needs network access to fetch Rust, Sparkle and graphics dependencies and compiles Mesa locally. Later builds reuse `target/vulkan/runtime`.
 
 ```sh
 git submodule update --init --recursive
@@ -225,7 +257,7 @@ Use `./macOS/build.sh internal swift` to rebuild just the internal Swift code. T
 
 ### Optional developer services
 
-The normal app, comparison and profiling builds omit online services. Only the internal script mode accepts the following opt-in.
+The normal app, comparison and profiling builds omit the optional gameplay services. Only the internal script mode accepts the following opt-in.
 
 ```sh
 CARTELLO_DEV_SERVICES=1 ./macOS/build.sh internal
@@ -279,17 +311,22 @@ For the sandbox and release-specific checks, first build the public app. Use a l
 ```sh
 python3 -B macOS/Tests/invalid_inputs.py
 python3 -B macOS/Tests/sandbox_access.py
+python3 -B macOS/Tests/updates.py
 python3 -B macOS/Dependencies/release.py check
 ```
 
 ### Graphical checks
 
-The smoke test needs an active graphical session, Python 3.14+ with Zstandard support, a built app and its matching test executable. It runs synthetic MIPS and RDP fixtures, checks all 76,800 pixels in saved memory, loads a state, verifies a paused PNG and a second save slot, then stops while paused. Run each block separately as needed.
+The smoke test needs an active graphical session, Python 3.14+ with Zstandard support, a built app and its matching test executable. It runs synthetic MIPS and RDP fixtures, checks all 76,800 pixels in saved memory, loads a state, verifies a paused PNG and a second save slot, then stops while paused. The [cheat check](Tests/cheats.py) uses an isolated synthetic game to verify legacy settings, a catalog option, a live change, repeated writes, the GameShark button and loading a state after disabling codes. The [save reliability check](Tests/save_reliability.py) exercises all ten slots, failed writes and retry, a damaged slot, and rewind across cheat and timeline changes. Run each block separately as needed.
+
+Run `python3 -B macOS/Tests/volume_loss.py` separately in a graphical session for the [removable storage check](Tests/volume_loss.py). The runner creates a private 64 MiB HFS+ disk image with a synthetic cartridge and test saves. It detaches and reattaches that image, verifies a blocked load, retries the pending save, and reopens the game. It then exhausts space inside the image and verifies recovery. This exercises the macOS filesystem path. Physical cable removal and sudden power loss still need separate evidence.
 
 ```sh
 ./macOS/build.sh
 ./macOS/build.sh test
 python3 -B macOS/Tests/smoke.py
+python3 -B macOS/Tests/cheats.py
+python3 -B macOS/Tests/save_reliability.py
 python3 -B macOS/Tests/qualification.py --only isolation --app target/Cartello.app
 ```
 

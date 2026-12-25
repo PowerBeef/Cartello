@@ -75,12 +75,30 @@ impl serde::Serialize for Memory {
 
 impl<'de> serde::Deserialize<'de> for Memory {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bytes = Vec::<u8>::deserialize(deserializer)?;
-        Ok(Self {
-            len: bytes.len(),
-            bytes,
-            start: 0,
-        })
+        let mut memory = Self::default();
+        Self::deserialize_in_place(deserializer, &mut memory)?;
+        Ok(memory)
+    }
+
+    fn deserialize_in_place<D: serde::Deserializer<'de>>(
+        deserializer: D,
+        memory: &mut Self,
+    ) -> Result<(), D::Error> {
+        // Postcard encodes a Vec<u8> as a length followed by contiguous bytes.
+        // Only the staging device is deserialized. Live RDRAM remains GPU-aligned.
+        let bytes = <&[u8]>::deserialize(deserializer)?;
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err(serde::de::Error::custom("Invalid RDRAM length"));
+        }
+        if memory.len == bytes.len() {
+            memory.copy_from_slice(bytes);
+        } else {
+            memory.bytes.clear();
+            memory.bytes.extend_from_slice(bytes);
+            memory.start = 0;
+            memory.len = bytes.len();
+        }
+        Ok(())
     }
 }
 
@@ -298,6 +316,32 @@ pub const fn rdram_calculate_cycles(length: u64) -> u64 {
 
 const fn rdram_cycles_per_word(access_size: u64) -> u64 {
     rdram_calculate_cycles(access_size) / (access_size / 4)
+}
+
+#[test]
+fn disk_state_decodes_into_the_spare_without_changing_the_wire_format() {
+    let mut original = device::Device::new(false);
+    original.rdram.mem = Memory::zeroed(4 * 1024 * 1024).unwrap();
+    original.rdram.size = 4 * 1024 * 1024;
+    original.rdram.mem[123] = 0xfb;
+    let wire = postcard::to_stdvec(&original).unwrap();
+    let mut spare = device::Device::new(false);
+    use serde::Deserialize;
+    device::Device::deserialize_in_place(
+        &mut postcard::Deserializer::from_bytes(&wire),
+        &mut *spare,
+    )
+    .unwrap();
+    let address = spare.rdram.mem.as_ptr();
+    spare.rdram.mem[123] = 0;
+    device::Device::deserialize_in_place(
+        &mut postcard::Deserializer::from_bytes(&wire),
+        &mut *spare,
+    )
+    .unwrap();
+    assert_eq!(spare.rdram.mem.as_ptr(), address);
+    assert_eq!(spare.rdram.mem[123], 0xfb);
+    assert_eq!(postcard::to_stdvec(&spare).unwrap(), wire);
 }
 
 #[test]

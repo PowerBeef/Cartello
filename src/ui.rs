@@ -40,7 +40,9 @@ pub struct Audio {
     pub audio_stream: *mut sdl3_sys::audio::SDL_AudioStream,
     pub gain: f32,
     pub frequency_ratio: f64,
+    pub output_period: f64,
     pub starvation_count: u64,
+    pub queue_stats: Option<audio::QueueStats>,
     pub fields_to_hold: u8,
     pub primary_buffer: Vec<i16>,
     pub silence_buffer: Vec<u8>,
@@ -65,6 +67,7 @@ pub struct Storage {
     pub saves: storage::Saves,
     pub writer: storage::SaveWriter,
     pub save_state_slot: u32,
+    pub cheat_id: std::ffi::CString,
 }
 
 #[derive(Default)]

@@ -46,7 +46,7 @@ if [[ ${1:-} == benchmark ]]; then
 fi
 if [[ ${1:-} == test ]]; then
     cargo test --locked --release --lib "${features[@]}"
-    "${swift[@]}" macOS/Shared/*.swift macOS/App/{Library,ROMAccess,LibraryLayout,FlashcartCatalog,CoverArt}.swift macOS/Tests/*.swift -o "$out/MacTests"
+    "${swift[@]}" macOS/Shared/*.swift macOS/App/{Library,ROMAccess,LibraryLayout,FlashcartCatalog,CoverArt,UpdatePolicy}.swift macOS/Tests/*.swift -o "$out/MacTests"
     "$out/MacTests"
     exit
 fi
@@ -112,14 +112,20 @@ print("target.aarch64-apple-darwin.rustflags=" + json.dumps(
     fi
     python3 macOS/Dependencies/package.py stage "$contents" "$variant"
     cp LICENSE "$resources/LICENSE.txt"
-    icon="$scratch/Cartello.iconset"
-    mkdir -p "$icon"
-    for size in 16 32 128 256 512; do
-        sips -z "$size" "$size" data/icon/cartello.png --out "$icon/icon_${size}x${size}.png" >/dev/null
-        sips -z "$((size*2))" "$((size*2))" data/icon/cartello.png --out "$icon/icon_${size}x${size}@2x.png" >/dev/null
-    done
-    iconutil --convert icns "$icon" -o "$resources/Cartello.icns"
 fi
+# A Swift-only build inherits the previous bundle. Refresh the entire icon set
+# alongside the other UI resources so small Finder and Dock sizes update too.
+icon="$scratch/Cartello.iconset"
+mkdir -p "$icon"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" data/icon/cartello.png --out "$icon/icon_${size}x${size}.png" >/dev/null
+    if [[ $size != 512 ]]; then
+        sips -z "$((size*2))" "$((size*2))" data/icon/cartello.png --out "$icon/icon_${size}x${size}@2x.png" >/dev/null
+    fi
+done
+cp data/icon/cartello.png "$icon/icon_512x512@2x.png"
+iconutil --convert icns "$icon" -o "$scratch/Cartello.icns"
+cp "$scratch/Cartello.icns" "$resources/"
 cp macOS/App/Controller.svg "$resources/"
 cp macOS/Covers/FrontCovers.json "$resources/"
 cp macOS/Covers/CoverCredits.txt "$resources/Licenses/"
@@ -129,7 +135,11 @@ build_number=${CARTELLO_BUILD_NUMBER:-1}
 [[ $build_number =~ ^[1-9][0-9]*$ ]] || { echo "Invalid Cartello build number" >&2; exit 1; }
 plutil -replace CFBundleVersion -string "$build_number" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
-if [[ "$variant" != user ]]; then
+updater=()
+if [[ "$variant" == user ]]; then
+    python3 -B macOS/Dependencies/sparkle.py embed "$scratch/sdk" "$contents"
+    updater=(-F "$scratch/sdk" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks')
+else
     plutil -replace CFBundleIdentifier -string "io.github.powerbeef.cartello.$variant" "$contents/Info.plist"
     plutil -replace CFBundleDisplayName -string "Cartello ($variant)" "$contents/Info.plist"
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
@@ -148,7 +158,7 @@ compile_app() {
 }
 compile_app CartelloPlayer -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift \
     -L "$frameworks" -lcartello -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
-compile_app Cartello macOS/Shared/*.swift macOS/App/*.swift
+compile_app Cartello macOS/Shared/*.swift macOS/App/*.swift ${updater[@]+"${updater[@]}"}
 if [[ $variant != internal ]]; then
     for exe in CartelloPlayer Cartello; do
         mv "$bin/$exe.dSYM" "$scratch/"

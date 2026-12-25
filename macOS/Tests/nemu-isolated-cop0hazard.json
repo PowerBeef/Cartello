@@ -1,0 +1,11 @@
+{
+  "failed": 0,
+  "group": "isolated-cop0hazard",
+  "names_digest": "8cb58d28d8a123b8d5b38317f60a172af69c19ac4f25c13edbf2644deb54994f",
+  "patch_sha256": "8179c08f7436d129c9d3669c50166a1ceed5d2c79685b5dba3cc6f0f28939658",
+  "revision": "4e5d72c7503639f60bd2d6268d6b09d7ee2f045b",
+  "sha256": "ffa229a00a76215383b9077119077dfd9c50ae8d49359b2b0d63499e9646d658",
+  "total": 5,
+  "version": "3.0.0",
+  "failure_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+}

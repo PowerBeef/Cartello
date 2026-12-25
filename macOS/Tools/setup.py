@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,14 +75,32 @@ def suite(group):
         # Keep the standalone image for diagnosing timer carryover. The upstream
         # default base tests write Compare between Count wrap and software IRQs.
         build_guest(path, env, 'base-cop0hazard', ['--features', 'cop0hazard'])
+        build_isolated_hazards(path, env, flags)
 
 
-def build_guest(path, env, group, flags):
+def build_isolated_hazards(path, env, flags):
+    # Export tracked sources only. Never patch the shared checkout or build
+    # the unmodified guests with the diagnostic changes.
+    patch = ROOT / 'docs/n64/nemu-count-hazards.patch'
+    with tempfile.TemporaryDirectory(dir=LAB) as tmp:
+        work = Path(tmp)
+        command('git', 'checkout-index', '--all', f'--prefix={work}/', cwd=path)
+        command('patch', '-f', '-F', '0', '-p1', '-i', patch, cwd=work)
+        source = work / 'src/tests/cop0/mod.rs'
+        if hashlib.sha256(source.read_bytes()).hexdigest() != 'baef9d24460fc037e15b4e07879e6c0f981c0df3cfb45c3f8cced4138221bf4a':
+            raise ValueError('Unexpected patched Count test')
+        # Keep random temp names out of guest panic locations and the ROM hash.
+        flags_env = env['CARGO_ENCODED_RUSTFLAGS'] + f'\x1f--remap-path-prefix={work}=/cartello/developer/tests/nemu64v3/isolated'
+        build_guest(work, dict(env, CARGO_ENCODED_RUSTFLAGS=flags_env),
+                    'isolated-cop0hazard', flags, patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest())
+
+
+def build_guest(path, env, group, flags, **metadata):
     command('cargo', '+' + NIGHTLY, 'run', '--locked', '--release', *flags, cwd=path, env=env)
     data = (path / 'target/mips-nintendo64-none/release/n64-systemtest.z64').read_bytes()
     (LAB / f'{group}.z64').write_bytes(data)
     (LAB / f'{group}.json').write_text(json.dumps(dict(group=group, revision=NEMU,
-        sha256=hashlib.sha256(data).hexdigest())) + '\n')
+        sha256=hashlib.sha256(data).hexdigest(), **metadata)) + '\n')
 
 
 def conformance():

@@ -16,6 +16,8 @@ LAB = ROOT / 'target/lab'
 PUBLIC = ROOT / 'target/Cartello.app'
 CATEGORIES = {'base': 'Base', 'timing': 'Timing', 'cycle': 'Cycle', 'cop0hazard': 'CP0-hazards'}
 CP0_WITH_BASE = 'base-cop0hazard'
+CP0_ISOLATED = 'isolated-cop0hazard'
+CP0_NAMES = '8cb58d28d8a123b8d5b38317f60a172af69c19ac4f25c13edbf2644deb54994f'
 CASES = {'rdp': ['fill-16', 'fill-32', 'tex-rect', 'interpolation-depth',
                  'interpolation-color-texture-perspective', 'interpolation-color-depth-aa-cvg-times-alpha',
                  'texture-load-tile-16', 'fill-16-interlace'],
@@ -28,6 +30,8 @@ def parse(text, group):
         raise ValueError('Guest aborted or executed no tests')
     headers = re.findall(r'^n64-systemtest (\S+) \(base=(\d) timing=(\d) cycle=(\d) cp0-hazards=(\d)\)$', text, re.M)
     groups = ('base', 'cop0hazard') if group == CP0_WITH_BASE else (group,)
+    if group == CP0_ISOLATED:
+        groups = ('cop0hazard',)
     if len(headers) != 1 or headers[0][1:] != tuple(str(int(key in groups)) for key in CATEGORIES):
         raise ValueError('Missing, duplicated or mismatched suite banner')
     counts = re.findall(r'(\S+): Failed (\d+) of (\d+) tests \(\d+% success rate\)', text)
@@ -49,6 +53,8 @@ def parse(text, group):
     result = dict(version=headers[0][0], group=group, total=total, failed=failed,
                   names_digest=hashlib.sha256(json.dumps(names).encode()).hexdigest(),
                   failures=identities, by_test=collections.Counter(name for name, _ in faults))
+    if group == CP0_ISOLATED and (total != 5 or result['names_digest'] != CP0_NAMES):
+        raise ValueError('Isolated run must execute the original five hazards in order')
     if group == CP0_WITH_BASE:
         result['sections'] = sections
     return result
@@ -58,6 +64,9 @@ def compare(before, after):
     for key in ('group', 'version', 'revision', 'sha256', 'total', 'names_digest'):
         if before[key] != after[key]:
             raise ValueError('Different suite inputs or test manifest: ' + key)
+    if after['group'] == CP0_ISOLATED:
+        if before['patch_sha256'] != after['patch_sha256'] or before['failed'] or after['failed']:
+            raise ValueError('Isolated COP0 requires the same patch and five passes')
     if after['group'] == CP0_WITH_BASE:
         for label in ('Base', 'CP0-hazards'):
             if before['sections'][label]['total'] != after['sections'][label]['total']:
@@ -71,9 +80,13 @@ def compare(before, after):
 
 
 def guest(group, app, timeout):
-    if group == CP0_WITH_BASE and not all((LAB / f'{group}.{ext}').is_file() for ext in ('json', 'z64')):
-        raise ValueError('Build both COP0 guests with python3 -B macOS/Tools/setup.py cop0hazard')
+    if group in (CP0_WITH_BASE, CP0_ISOLATED) and not all((LAB / f'{group}.{ext}').is_file() for ext in ('json', 'z64')):
+        raise ValueError('Build the COP0 guests with python3 -B macOS/Tools/setup.py cop0hazard')
     metadata = json.loads((LAB / f'{group}.json').read_text())
+    if group == CP0_ISOLATED:
+        patch = ROOT / 'docs/n64/nemu-count-hazards.patch'
+        if metadata.get('patch_sha256') != hashlib.sha256(patch.read_bytes()).hexdigest():
+            raise ValueError('Rebuild the isolated COP0 guest after changing the patch')
     game = LAB / f'{group}.z64'
     if (metadata['group'] != group or metadata['revision'] != '4e5d72c7503639f60bd2d6268d6b09d7ee2f045b'
             or hashlib.sha256(game.read_bytes()).hexdigest() != metadata['sha256']):
@@ -138,8 +151,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('group', choices=[*CATEGORIES, 'conformance', 'vmulf_stress_test',
                         'vmacu_stress_test', 'vrcp32_stress_test', 'vrsq32_stress_test', 'cop1_stress_test'])
-    parser.add_argument('--standalone', action='store_true',
-                        help='Run the original hazard-only guest without the base Compare tests')
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument('--isolated', action='store_true',
+                          help='Standalone diagnostic acknowledging only a timer raised by Count wrap')
+    variants.add_argument('--standalone', action='store_true',
+                          help='Run the original hazard-only guest without the base Compare tests')
     parser.add_argument('--app', type=Path, default=PUBLIC)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--baseline', type=Path)
@@ -147,10 +163,13 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.timeout <= 600:
         parser.error('Use a timeout between 1 and 600 seconds')
-    if args.standalone and args.group != 'cop0hazard':
-        parser.error('--standalone only applies to cop0hazard')
+    if (args.standalone or args.isolated) and args.group != 'cop0hazard':
+        parser.error('--standalone and --isolated only apply to cop0hazard')
     if args.group == 'cop0hazard':
-        if args.standalone:
+        if args.isolated:
+            print('Running isolated COP0 diagnostic with Count cleanup.', flush=True)
+            args.group = CP0_ISOLATED
+        elif args.standalone:
             print('Running standalone COP0 hazards without the base Compare tests.', flush=True)
         else:
             print('Running COP0 hazards with the upstream default base tests.', flush=True)

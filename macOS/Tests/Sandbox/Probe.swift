@@ -66,6 +66,17 @@ final class AccessProbe: NSObject, NSApplicationDelegate {
           guard CartridgeHeader.read(game.url) == "NFXE" else {
             Self.finish("header " + game.format)
           }
+          guard let id = CartridgeHeader.cheatID(for: game.url), id == "02B1538F-C94B88D0-C:45"
+          else {
+            Self.finish("wrong cheat identity")
+          }
+          var cheats = try CheatBook(identifier: id)
+          guard let entry = cheats.entries.first(where: { $0.title == "Found All Numbers" }) else {
+            Self.finish("missing offline cheat")
+          }
+          cheats.select(entry, on: true)
+          try cheats.save()
+          guard try CheatBook(identifier: id).enabled(entry) else { Self.finish("cheat profile") }
           library.launch(game)
           while !library.ready && library.playing != nil {
             try await Task.sleep(for: .milliseconds(20))

@@ -54,7 +54,7 @@ struct FlashcartCatalog: Sendable {
 
 /// The product code and destination occupy four bytes of the N64 header.
 enum CartridgeHeader {
-  static func code(in header: Data) -> String? {
+  private static func normalized(_ header: Data) -> [UInt8]? {
     guard header.count >= 64 else { return nil }
     let mask: Int
     switch Array(header.prefix(4)) {
@@ -63,8 +63,20 @@ enum CartridgeHeader {
     case [0x40, 0x12, 0x37, 0x80]: mask = 3
     default: return nil
     }
-    let code = (0x3b...0x3e).map { header[header.startIndex + ($0 ^ mask)] }
-    return String(decoding: code, as: UTF8.self)
+    return (0..<64).map { header[header.startIndex + ($0 ^ mask)] }
+  }
+
+  static func code(in header: Data) -> String? {
+    guard let bytes = normalized(header) else { return nil }
+    return String(decoding: bytes[0x3b...0x3e], as: UTF8.self)
+  }
+
+  static func cheatID(for game: URL) -> String? {
+    guard let bytes = header(game, count: 64).flatMap(normalized) else { return nil }
+    func hex(_ range: Range<Int>) -> String {
+      range.map { String(format: "%02X", bytes[$0]) }.joined()
+    }
+    return "\(hex(0x10..<0x14))-\(hex(0x14..<0x18))-C:\(hex(0x3e..<0x3f))"
   }
 
   static func read(_ game: URL) -> String? {

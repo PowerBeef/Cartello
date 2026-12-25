@@ -25,6 +25,11 @@ def main():
         with big.open("wb") as out:
             out.write(video_test()[:4096])
             out.truncate(256 * 1024 * 1024 + 1)
+        unknown = base / "unsupported-save.z64"
+        header = bytearray(video_test())
+        header[0x3c:0x3e] = b"ED"
+        header[0x3f] = 0xf0
+        unknown.write_bytes(header)
         member = base / "member.BiN"
         member.write_bytes(video_test())
         subprocess.run(["/usr/bin/zip", "-q", "-P", "fixture", "locked.zip", member.name],
@@ -38,7 +43,7 @@ def main():
             archive.writestr(member.name, member.read_bytes())
             for i in range(4096):
                 archive.writestr(f"{i}.txt", b"")
-        tests = [small, big, *base.glob("*.zip"), base / "broken.7z"]
+        tests = [base / "removed.z64", small, big, unknown, *base.glob("*.zip"), base / "broken.7z"]
         for file in tests:
             result = subprocess.run([player, file, json.dumps(settings), "kosmickrisp"], env=env,
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
@@ -46,7 +51,7 @@ def main():
                 raise RuntimeError(f"{file.name} returned {result.returncode}")
         if any(any((base / "data" / name).iterdir()) for name in ("saves", "states")):
             raise AssertionError("unexpected files")
-        print(f"Rejected {len(tests)} invalid, encrypted, oversized or truncated games without writing saves.")
+        print(f"Rejected {len(tests)} missing, invalid, encrypted, oversized or truncated games without writing saves.")
 
 
 if __name__ == "__main__":

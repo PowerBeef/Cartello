@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "cartello"
-version = "1.2.8"
+version = "1.0.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -468,6 +468,7 @@ dependencies = [
  "sdl3-ttf-sys",
  "serde",
  "serde-big-array",
+ "serde_derive",
  "serde_json",
  "sevenz-rust2",
  "sha2",

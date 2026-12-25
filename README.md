@@ -27,6 +27,8 @@ Drag a folder into Cartello to browse your games, mark favorites and jump back i
 
 ## Build on Mac
 
+Cartello **1.0** is in development. You can build and try it locally ahead of the first public release.
+
 Follow the [toolchain checklist](macOS/README.md#build) to set up Xcode 27, Rust, Python and the graphics build tools. Then run these commands in Terminal.
 
 ```sh
@@ -38,11 +40,17 @@ open target/Cartello.app
 
 The first build downloads dependencies and compiles Mesa. Later builds reuse the graphics runtime. Already cloned Cartello? [Update your checkout](CONTRIBUTING.md#update-an-existing-checkout).
 
+## Software updates
+
+Cartello checks for stable releases while the library is idle. Choose **Review Update…** when a new version is available, or use **Cartello → Check for Updates…**. Official builds verify and install updates with your approval. Local builds link to GitHub releases. You can turn off automatic checks in [Settings → Software Update](macOS/README.md#software-updates).
+
 ## Play your first game
 
 Bring your own game files. Cartello reads **Z64, V64, N64, BIN, ZIP and 7Z** files in place. Removing a library entry leaves the original file and its saves on disk.
 
 **Press Esc or tap the controller’s Shortcut Button to pause.** Choose a state slot, save or load, take a screenshot, adjust quick settings or return to the library. See the [pause menu controls](macOS/README.md#pause-menu).
+
+**Right-click a game and choose Cheats…** to search the [offline catalog](macOS/README.md#offline-cheats), pick a value or add a custom GameShark code. During play, open **Pause → Cheats** to make changes with your controller. Keep a separate clean save before experimenting.
 
 Games start in full screen by default. To start in a window, turn off **Settings → Display → Start games in full screen**. In full screen the pointer hides after three seconds of inactivity and reappears when you move it.
 
@@ -52,6 +60,7 @@ Games start in full screen by default. To start in a window, turn off **Settings
 | Add games without launching them | ⇧⌘O |
 | Scan a folder and its subfolders | ⌥⌘O |
 | Pause menu or resume | Esc or ⌘P |
+| Trigger enabled GameShark button codes | ⌘G |
 | Choose one of ten save slots | ⌥0 through ⌥9 |
 | Save or load the selected slot | ⌘S or ⌘L |
 | Rewind after enabling it in **Settings → Gameplay** | ⌘R or F6 |

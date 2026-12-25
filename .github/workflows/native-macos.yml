@@ -48,9 +48,12 @@ jobs:
       - name: Test both renderers on original synthetic fixtures
         if: inputs.graphics
         run: |
+          python3 -B macOS/Tests/updates.py
           python3 -B macOS/Tests/invalid_inputs.py
           python3 -B macOS/Tests/sandbox_access.py
           python3 macOS/Tests/smoke.py
+          python3 -B macOS/Tests/cheats.py
+          python3 -B macOS/Tests/save_reliability.py
           python3 macOS/Tests/qualification.py --only isolation --app target/Cartello.app
           python3 macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
           python3 macOS/Tests/qualification.py

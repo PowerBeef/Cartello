@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "macOS/Dependencies"))
 import release
+from package import cheat_catalog
 
 
 class ReleaseTests(unittest.TestCase):
@@ -20,9 +21,25 @@ class ReleaseTests(unittest.TestCase):
             return {name.removeprefix("com.apple.security.") for name, enabled in
                     plistlib.loads(path.read_bytes()).items() if enabled}
 
+        prod = plistlib.loads((ROOT / "data/macos/entitlements_prod.plist").read_bytes())
+        self.assertEqual(prod["com.apple.security.temporary-exception.mach-lookup.global-name"],
+                         ["io.github.powerbeef.cartello-spks", "io.github.powerbeef.cartello-spki"])
         self.assertEqual(grants("prod"), {"app-sandbox", "network.client",
+                                          "temporary-exception.mach-lookup.global-name",
                                           "files.user-selected.read-only", "files.bookmarks.app-scope"})
         self.assertEqual(grants("child"), {"app-sandbox", "inherit"})
+
+    def test_offline_cheat_inventory(self):
+        games = cheat_catalog()
+        self.assertGreaterEqual(len(games), 679)
+        count = 0
+        for filename, data in games.items():
+            self.assertRegex(filename, r"^[0-9A-F]{8}-[0-9A-F]{8}-C[0-9A-F]{2}\.json$")
+            entries = json.loads(data)
+            self.assertTrue(entries)
+            count += len(entries)
+        self.assertGreaterEqual(count, 10909)
+        self.assertNotIn("Infinite Turbo\\Player 2", json.loads(games["36FA35EB-E85E2E36-C45.json"]))
 
     def test_public_dependencies_and_version(self):
         manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
@@ -64,3 +81,41 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "Qualify this exact"):
                         release.distribute("v1.2.3", "1")
                     execute.assert_not_called()
+
+    def test_update_feed_only_offers_versioned_public_mac_archive(self):
+        import base64
+        from xml.etree import ElementTree as xml
+        import sparkle
+
+        signature = base64.b64encode(b"s" * 64).decode()
+        notes = 'Controls <test> & improvements'
+        root = xml.fromstring(sparkle.feed_xml("1.10.0", "143", 6512, signature, notes))
+        ns = {"s": sparkle.NS}
+        self.assertEqual(root.findtext("channel/s:bundleIdentifier", namespaces=ns),
+                         "io.github.powerbeef.cartello")
+        item = root.find("channel/item")
+        self.assertEqual(item.findtext("s:shortVersionString", namespaces=ns), "1.10.0")
+        self.assertEqual(item.findtext("s:version", namespaces=ns), "143")
+        self.assertEqual(item.findtext("description"), notes)
+        enclosure = item.find("enclosure")
+        self.assertEqual(enclosure.get("url"),
+                         "https://github.com/PowerBeef/Cartello/releases/download/v1.10.0/Cartello-macOS-arm64.zip")
+        self.assertEqual(enclosure.get("length"), "6512")
+        self.assertEqual(enclosure.get(f"{{{sparkle.NS}}}edSignature"), signature)
+        for version, build in [("1.3.0-beta", "1"), ("1.2.3", "0"), ("1.0", "30")]:
+            with self.assertRaises(SystemExit):
+                sparkle.feed_xml(version, build, 100, signature, notes)
+
+    def test_update_policy_and_signer(self):
+        import base64
+        import sparkle
+
+        for field in ("SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed",
+                      "SURequireFeedBundleIdentifier", "SUEnableInstallerLauncherService"):
+            self.assertIs(sparkle.SETTINGS[field], True)
+        for field in ("SUAllowsPackageUpdates", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates"):
+            self.assertIs(sparkle.SETTINGS[field], False)
+        with patch.object(sparkle.subprocess, "check_output", return_value="mismatched"):
+            for key in [None, "invalid", base64.b64encode(b"x" * 32).decode()]:
+                with self.assertRaises(SystemExit):
+                    sparkle.check_signer(ROOT, {"SUPublicEDKey": key})

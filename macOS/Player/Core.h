@@ -12,6 +12,7 @@ typedef struct {
     int32_t result;   // 1 saved, -1 save failed, -2 load failed
     bool fast_forward;
     bool frame_rate;
+    const char *cheat_id; // Borrowed CRC1-CRC2-C:region from the running cartridge.
 } CartelloMenuState;
 
 // All callbacks run synchronously on the player main thread. Input bit 15

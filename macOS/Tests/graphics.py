@@ -18,7 +18,8 @@ DRIVERS = {"moltenvk": "14", "kosmickrisp": "28"}
 
 def run(app, game, driver, root, fields=180, readback=True, extra=None, options=None,
         warmup=0, load=False, save=False, timeout=60, expected_fault=None, uncapped=False,
-        legacy=False, on_ready=None, stop_when=None, on_regions=None):
+        legacy=False, on_ready=None, stop_when=None, on_regions=None, field_commands=None,
+        on_save_status=None):
     if not (root / ".cartello-test").is_file() or not root.resolve().is_relative_to(
             Path(tempfile.gettempdir()).resolve()):
         raise ValueError("Use a marked temporary directory")
@@ -60,6 +61,7 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
         # Once playback has started, a stalled field must not leave a frozen
         # test window up for the entire length of an endurance run.
         progress_deadline = deadline
+        audio_queue, load_count, failed_loads = None, 0, 0
         valid, waits, rss, audio_empty = 0, None, 0, None
         try:
             while True:
@@ -117,14 +119,23 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                 elif kind == "CAPS":
                     keys = ("subgroup_size", "int8", "int16", "sync2", "swapchain_format")
                     capabilities = dict(zip(keys, map(int, parts), strict=True))
-                elif kind == "SAVE" and parts != ["recovered"]:
-                    errors.append("save-" + "-".join(parts))
+                elif kind == "SAVE":
+                    if on_save_status and parts in (["pending"], ["recovered"]):
+                        on_save_status(parts[0])
+                    elif parts != ["recovered"]:
+                        errors.append("save-" + "-".join(parts))
                 elif kind == "ERROR":
                     errors.append(" ".join(parts))
                 elif kind in ("PRESENT", "RUNNING", "INITIALIZED"):
                     timings[kind.lower()] = t
                 elif kind == "LOAD" and parts == ["ok"]:
                     timings["load"] = t
+                    load_count += 1
+                elif kind == "LOAD" and parts == ["failed"]:
+                    failed_loads += 1
+                elif kind == "AUDIO_QUEUE":
+                    keys = ("submissions", "initial_empty", "later_empty", "overruns", "total_us", "peak_us")
+                    audio_queue = dict(zip(keys, map(int, parts), strict=True))
                 elif kind == "AUDIO_EMPTY":
                     audio_empty = int(parts[0])
                 elif kind == "WAITS":
@@ -148,6 +159,9 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                                              capture_output=True, text=True)
                         if mem.stdout.strip().isdigit():
                             rss = max(rss, int(mem.stdout))
+                    if field_commands and (commands := field_commands(index)):
+                        process.stdin.buffer.write(commands)
+                        process.stdin.buffer.flush()
                     if save and index == fields + warmup - 25:
                         process.stdin.write(chr(1))
                         process.stdin.flush()
@@ -214,6 +228,7 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
                 warmup=warmup, requested_fields=fields, uncapped=uncapped, scanouts=valid,
                 times={k: round(v, 4) for k, v in timings.items()}, waits=waits, images=images,
                 cache_bytes=cache.stat().st_size if cache.exists() else 0, peak_sample_kib=rss,
+                audio_queue=audio_queue, load_count=load_count, failed_loads=failed_loads,
                 audio_empty=audio_empty, stalls=messages.count("Stalled compile"), vi_per_s=round(1000/statistics.mean(intervals), 2),
                 intervals_ms=[round(quantiles[i-1], 3) for i in (50, 95, 99)])
 

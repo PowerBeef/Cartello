@@ -2,11 +2,13 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+import sparkle
 from package import audit, core_record, read, require
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,10 @@ def archive():
     private = {".z64", ".n64", ".v64", ".bin", ".zip", ".7z", ".sra", ".eep", ".mpk",
                ".fla", ".img", ".romsave", ".sav", ".dsym", ".png", ".jpg", ".jpeg",
                ".p12", ".key", ".mobileprovision", ".pem", ".ips", ".trace"}
+    links = sparkle.allowed_links(contents)
     for path in app.rglob("*"):
+        if path in links and path.is_symlink() and os.readlink(path) == links[path]:
+            continue
         suffix = path.suffix.lower()
         require(not path.is_symlink() and suffix not in private and not suffix.startswith(".state")
                 and path.name not in {"Library.json", "Library.access.json", "portable_data"},
@@ -51,7 +56,7 @@ def archive():
         moved = folder / "Verify é" / app.name
         subprocess.run(["codesign", "--verify", "--deep", "--strict", moved], check=True)
         audit(moved / "Contents", "user")
-        binary_paths = sorted(p for sub in ("MacOS", "Frameworks") for p in (contents / sub).iterdir())
+        binary_paths = sorted(p for sub in ("MacOS", "Frameworks") for p in (contents / sub).iterdir() if p.is_file())
         details = dict(revision=read("git", "-C", ROOT, "rev-parse", "HEAD").strip(),
                        local_changes=bool(read("git", "-C", ROOT, "status", "--porcelain")),
                        sdk=read("xcrun", "--show-sdk-version").strip(), xcode=read("xcodebuild", "-version").strip(),

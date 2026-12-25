@@ -119,6 +119,7 @@ struct LaunchProgress {
   var drained = false
   var exited = false
 
+  // AUDIO_EMPTY and AUDIO_QUEUE are test-only diagnostics and never change launch state.
   mutating func receive(_ line: String) {
     guard line.utf8.count <= 1024 else { return }
     if line == "CARTELLO_READY" {

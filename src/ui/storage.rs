@@ -1,7 +1,6 @@
 #[cfg(feature = "netplay")]
 use crate::netplay;
 use crate::{device, ui};
-#[cfg(test)]
 use std::io::Read;
 use std::io::Write;
 
@@ -150,7 +149,7 @@ impl SaveWriter {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum SaveTypes {
     Eeprom4k,
     Eeprom16k,
@@ -174,8 +173,7 @@ pub struct Paths {
     pub savestate_file_path: std::path::PathBuf,
 }
 
-// the bool indicates whether the save has been written to
-// if that is the case, it will be flushed to the disk when the program closes
+// Keep write_pending in the legacy wire format, even for offline restores.
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Save {
     pub data: Vec<u8>,
@@ -223,6 +221,17 @@ impl RomSave {
 }
 
 impl Saves {
+    // Restore the cartridge seen by the guest, but never replay old disk writes.
+    // An explicit write by the game will make that medium dirty again.
+    pub fn clear_pending(&mut self) {
+        self.eeprom.write_pending = false;
+        self.sram.write_pending = false;
+        self.flash.write_pending = false;
+        self.mempak.write_pending = false;
+        self.sdcard.write_pending = false;
+        self.romsave.write_pending = false;
+    }
+
     /// Copy `other` into `self`, reusing `self`'s buffers. A derived `clone_from` would
     /// allocate new ones on every savestate snapshot/load.
     pub fn copy_from(&mut self, other: &Saves) {
@@ -246,22 +255,7 @@ impl Saves {
     }
 }
 
-fn get_save_type(rom: &[u8], game_id: &str) -> Vec<SaveTypes> {
-    if let Ok(header_type) = std::str::from_utf8(rom[0x3C..0x3E].try_into().unwrap())
-        && header_type == "ED"
-    {
-        let save_type = rom[0x3F] >> 4;
-        match save_type {
-            0 => return vec![],
-            1 => return vec![SaveTypes::Eeprom4k],
-            2 => return vec![SaveTypes::Eeprom16k],
-            3 => return vec![SaveTypes::Sram],
-            4 => return vec![SaveTypes::Sram768k],
-            5 => return vec![SaveTypes::Flash],
-            6 => return vec![SaveTypes::Sram1m],
-            _ => panic!("Unknown save type: {save_type}"),
-        }
-    }
+fn get_save_type(game_id: &str) -> Vec<SaveTypes> {
     match game_id {
         "NB7" | // Banjo-Tooie [Banjo to Kazooie no Daiboken 2 (J)]
         "NGT" | // City Tour GrandPrix - Zen Nihon GT Senshuken
@@ -345,8 +339,26 @@ pub fn get_game_name(rom: &[u8]) -> String {
     }
 }
 
-pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
-    ui.storage.save_type = get_save_type(rom, &ui.game_id);
+pub fn init(ui: &mut ui::Ui, rom: &[u8]) -> io::Result<()> {
+    ui.storage.save_type = if &rom[0x3C..0x3E] == b"ED" {
+        match rom[0x3F] >> 4 {
+            0 => vec![],
+            1 => vec![SaveTypes::Eeprom4k],
+            2 => vec![SaveTypes::Eeprom16k],
+            3 => vec![SaveTypes::Sram],
+            4 => vec![SaveTypes::Sram768k],
+            5 => vec![SaveTypes::Flash],
+            6 => vec![SaveTypes::Sram1m],
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Unsupported cartridge save type",
+                ));
+            }
+        }
+    } else {
+        get_save_type(&ui.game_id)
+    };
 
     let saves_path = ui.dirs.data_dir.join("saves");
 
@@ -404,6 +416,7 @@ pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
         "{}-{}.state{}",
         prefix, ui.game_hash, ui.storage.save_state_slot
     ));
+    Ok(())
 }
 
 fn previous(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
@@ -493,7 +506,18 @@ pub fn format_saves(device: &mut device::Device) {
     device::controller::mempak::format_mempak(device);
 }
 
-pub fn decompress_file(input: &[u8], name: &str) -> Result<Vec<u8>, zip::result::ZipError> {
+#[cfg(feature = "netplay")]
+fn decompress_file(input: &[u8], name: &str) -> Result<Vec<u8>, zip::result::ZipError> {
+    let mut bytes = Vec::new();
+    decompress_into(input, name, &mut bytes)?;
+    Ok(bytes)
+}
+
+pub fn decompress_into(
+    input: &[u8],
+    name: &str,
+    bytes: &mut Vec<u8>,
+) -> Result<(), zip::result::ZipError> {
     let mut archive = zip::ZipArchive::new(io::Cursor::new(input))?;
     if archive.len() > 16 {
         return Err(zip::result::ZipError::FileNotFound);
@@ -509,11 +533,12 @@ pub fn decompress_file(input: &[u8], name: &str) -> Result<Vec<u8>, zip::result:
     if size > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData).into());
     }
-    let bytes = device::bounded_read(file, size)?;
+    bytes.clear();
+    file.take(size + 1).read_to_end(bytes)?;
     if size != bytes.len() as u64 {
-        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        return Err(io::Error::from(io::ErrorKind::InvalidData).into());
     }
-    Ok(bytes)
+    Ok(())
 }
 
 pub fn compress_file(data: &[(&[u8], &str)]) -> Result<Vec<u8>, zip::result::ZipError> {
@@ -521,60 +546,58 @@ pub fn compress_file(data: &[(&[u8], &str)]) -> Result<Vec<u8>, zip::result::Zip
     {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut compressed_file));
         for item in data {
-            if writer
-                .start_file(
-                    item.1,
-                    zip::write::SimpleFileOptions::default()
-                        .compression_method(zip::CompressionMethod::Zstd)
-                        .compression_level(Some(1)),
-                )
-                .is_err()
-                || writer.write_all(item.0).is_err()
-            {
-                return Err(zip::result::ZipError::FileNotFound);
-            }
+            writer.start_file(
+                item.1,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Zstd)
+                    .compression_level(Some(1)),
+            )?;
+            writer.write_all(item.0)?;
         }
+        writer.finish()?;
     }
     Ok(compressed_file)
 }
 
-fn writeback_sdcard(device: &mut device::Device) {
-    let length;
-    let save_data: &[u8];
-    if device.ui.storage.saves.eeprom.write_pending {
-        if device
-            .ui
-            .storage
-            .save_type
-            .contains(&ui::storage::SaveTypes::Eeprom4k)
-        {
-            length = 1;
+fn writeback_sdcard(device: &mut device::Device) -> bool {
+    let sram_size = device::cart::sram::sram_size(device);
+    let storage = &mut device.ui.storage;
+    let saves = &mut storage.saves;
+    let (medium, length) = if saves.eeprom.write_pending {
+        let size = if storage.save_type.contains(&SaveTypes::Eeprom4k) {
+            512
         } else {
-            length = 4;
-        }
-        save_data = device.ui.storage.saves.eeprom.data.as_ref();
-        device.ui.storage.saves.eeprom.write_pending = false;
-    } else if device.ui.storage.saves.sram.write_pending {
-        length = device::cart::sram::sram_size(device) / 512;
-        save_data = device.ui.storage.saves.sram.data.as_ref();
-        device.ui.storage.saves.sram.write_pending = false;
-    } else if device.ui.storage.saves.flash.write_pending {
-        length = device::cart::sram::FLASHRAM_SIZE / 512;
-        save_data = device.ui.storage.saves.flash.data.as_ref();
-        device.ui.storage.saves.flash.write_pending = false;
+            2048
+        };
+        (&mut saves.eeprom, size)
+    } else if saves.sram.write_pending {
+        (&mut saves.sram, sram_size)
+    } else if saves.flash.write_pending {
+        (&mut saves.flash, device::cart::sram::FLASHRAM_SIZE)
     } else {
-        return;
-    }
+        return true;
+    };
 
-    for i in 0..length {
-        let offset = device.cart.sc64.writeback_sector[i] as usize * 512;
-        device.ui.storage.saves.sdcard.data[offset..offset + 512]
-            .copy_from_slice(&save_data[i * 512..(i + 1) * 512]);
+    // A truncated image or an incomplete sector table must never leave the
+    // first half of a save on the card. Validate everything before copying.
+    let card = &mut saves.sdcard;
+    let Some(sectors) = device.cart.sc64.writeback_sector.get(..length / 512) else {
+        return false;
+    };
+    if medium.data.len() < length || sectors.iter().any(|&s| s as usize >= card.data.len() / 512) {
+        return false;
     }
-    device.ui.storage.saves.sdcard.write_pending = true;
+    for (&sector, bytes) in sectors.iter().zip(medium.data.as_chunks::<512>().0) {
+        let offset = sector as usize * 512;
+        card.data[offset..offset + 512].copy_from_slice(bytes);
+    }
+    medium.write_pending = false;
+    card.write_pending = true;
+    true
 }
 
-pub fn write_saves(device: &mut device::Device) {
+fn write_saves(device: &mut device::Device) -> bool {
+    let mut valid = true;
     if device.owns_saves() {
         if device.ui.storage.saves.write_to_disk {
             if device.ui.storage.saves.eeprom.write_pending {
@@ -590,7 +613,7 @@ pub fn write_saves(device: &mut device::Device) {
                 write_save(&mut device.ui, SaveTypes::Romsave)
             }
         } else {
-            writeback_sdcard(device)
+            valid = writeback_sdcard(device);
         }
         if device.ui.storage.saves.mempak.write_pending {
             write_save(&mut device.ui, SaveTypes::Mempak)
@@ -599,10 +622,19 @@ pub fn write_saves(device: &mut device::Device) {
             write_save(&mut device.ui, SaveTypes::Sdcard)
         }
     }
+    valid
+}
+
+/// Commit dirty media as well as work already queued on the writer.
+pub fn flush_saves(device: &mut device::Device) -> bool {
+    let valid = write_saves(device);
+    device.ui.storage.writer.finish() && valid
 }
 
 pub fn save_event(device: &mut device::Device) {
-    write_saves(device);
+    if !write_saves(device) {
+        println!("CARTELLO_V1 SAVE failed");
+    }
 }
 
 pub fn schedule_save(device: &mut device::Device, save_type: SaveTypes) {
@@ -629,11 +661,14 @@ pub fn schedule_save(device: &mut device::Device, save_type: SaveTypes) {
             device.ui.storage.saves.romsave.write_pending = true;
         }
     }
-    device::events::create_event(
-        device,
-        device::events::EVENT_TYPE_SAVE,
-        device.cpu.clock_rate, // 1 second
-    );
+    // Bound the dirty interval even when a game writes every field.
+    if device::events::get_event(device, device::events::EVENT_TYPE_SAVE).is_none() {
+        device::events::create_event(
+            device,
+            device::events::EVENT_TYPE_SAVE,
+            device.cpu.clock_rate,
+        );
+    }
 }
 
 fn write_save(ui: &mut ui::Ui, save_type: SaveTypes) {
@@ -691,6 +726,194 @@ fn write_save(ui: &mut ui::Ui, save_type: SaveTypes) {
 mod tests {
     use super::*;
 
+    fn fresh_save_device(dir: &Path) -> Box<device::Device> {
+        let mut d = device::Device::new(false);
+        d.cpu.clock_rate = 1000;
+        d.ui.dirs.data_dir = dir.into();
+        d.ui.storage.saves.write_to_disk = true;
+        d.ui.game_id = "NTE".into();
+        std::fs::create_dir_all(dir.join("saves")).unwrap();
+        init(&mut d.ui, &[0; 64]).unwrap();
+        format_saves(&mut d);
+        d
+    }
+
+    #[test]
+    fn continuous_writes_keep_first_deadline() {
+        let mut d = device::Device::new(false);
+        d.cpu.clock_rate = 1000;
+        schedule_save(&mut d, SaveTypes::Eeprom4k);
+        d.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] = 999;
+        schedule_save(&mut d, SaveTypes::Mempak);
+        assert_eq!(d.cpu.events[device::events::EVENT_TYPE_SAVE].count, 1000);
+        assert!(d.ui.storage.saves.eeprom.write_pending && d.ui.storage.saves.mempak.write_pending);
+    }
+
+    #[test]
+    fn immediate_load_preserves_recent_cartridge_writes() {
+        let dir = sandbox("load");
+        let mut d = fresh_save_device(&dir);
+        let path = d.ui.storage.paths.eep_file_path.clone();
+        std::fs::write(&path, [1; 512]).unwrap();
+        d.ui.storage.saves.eeprom.data[0] = 92;
+        schedule_save(&mut d, SaveTypes::Eeprom4k);
+        // Even a missing state must leave the cartridge write safely on disk.
+        assert!(!crate::savestates::load_savestate(&mut d, false, None));
+        let saved = std::fs::read(path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(saved[0], 92);
+    }
+
+    fn sandbox(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cartello-{label}-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn missing_volume_blocks_rewind_and_retries_only_the_latest_bytes() {
+        let dir = sandbox("disconnect");
+        let mut d = fresh_save_device(&dir);
+        let path = d.ui.storage.paths.eep_file_path.clone();
+        std::fs::write(&path, [1; 512]).unwrap();
+        let mounted = dir.join("saves");
+        let detached = dir.join("offline");
+        std::fs::rename(&mounted, &detached).unwrap();
+        for value in [2, 3] {
+            d.ui.storage.saves.eeprom.data[0] = value;
+            schedule_save(&mut d, SaveTypes::Eeprom4k);
+            assert!(!crate::savestates::load_savestate(&mut d, true, None));
+            assert_eq!(d.ui.storage.writer.pending.0[&path][0], value);
+            assert_eq!(d.ui.storage.saves.eeprom.data[0], value);
+        }
+        std::fs::rename(detached, mounted).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [1; 512]);
+        d.ui.storage.writer.retry();
+        assert!(flush_saves(&mut d));
+        assert_eq!(std::fs::read(path).unwrap()[0], 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_staging_preserves_the_previous_slot() {
+        const CHILD: &str = "CARTELLO_TEST_STAGING_CHILD";
+        if let Some(temp) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(temp);
+            assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
+            let slot = dir.join("fixture.state0");
+            assert_eq!(std::fs::read(&slot).unwrap(), b"known good");
+            replace_file(&slot, |file| {
+                file.write_all(b"partial")?;
+                file.sync_all()?;
+                // Exit without running destructors or renaming the staging file.
+                std::process::exit(73);
+            })
+            .unwrap();
+            unreachable!();
+        }
+        let dir = sandbox("interrupted");
+        let slot = dir.join("fixture.state0");
+        std::fs::write(&slot, b"known good").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ui::storage::tests::interrupted_staging_preserves_the_previous_slot",
+            ])
+            .env(CHILD, &dir)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+        assert_eq!(std::fs::read(&slot).unwrap(), b"known good");
+        replace_file(&slot, |file| file.write_all(b"new complete state")).unwrap();
+        assert_eq!(std::fs::read(&slot).unwrap(), b"new complete state");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cartridge_and_accessory_writes_survive_reopen() {
+        use SaveTypes::*;
+        fn medium<'a>(saves: &'a mut Saves, kind: &SaveTypes) -> &'a mut Save {
+            match kind {
+                Eeprom4k | Eeprom16k => &mut saves.eeprom,
+                Flash => &mut saves.flash,
+                _ => &mut saves.sram,
+            }
+        }
+        for (kind, size) in [
+            (Eeprom4k, 512),
+            (Eeprom16k, 2048),
+            (Sram, 32768),
+            (Sram768k, 98304),
+            (Sram1m, 131072),
+            (Flash, 131072),
+        ] {
+            let dir = sandbox("media");
+            let mut d = fresh_save_device(&dir);
+            d.cart.cic_seed = 0xdd;
+            d.ui.storage.save_type = vec![kind];
+            format_saves(&mut d);
+            let storage = &mut d.ui.storage;
+            let media = medium(&mut storage.saves, &storage.save_type[0]);
+            media.data[..size].fill(0x5a);
+            let expected_bytes = media.data.clone();
+            for (i, pak) in storage
+                .saves
+                .mempak
+                .data
+                .as_chunks_mut::<32768>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                pak[32767] = i as u8 + 10;
+            }
+            storage.saves.sdcard.data = vec![0xab; 1024];
+            storage.saves.romsave.data.insert(4, 28);
+            let cart_type = storage.save_type[0];
+            for kind in [cart_type, Mempak, Sdcard, Romsave] {
+                schedule_save(&mut d, kind);
+            }
+            save_event(&mut d);
+            assert!(d.ui.storage.writer.finish());
+            let mut reopened = fresh_save_device(&dir);
+            reopened.cart.cic_seed = 0xdd;
+            load_saves(&mut reopened).unwrap();
+            let actual = &mut reopened.ui.storage.saves;
+            let expected = &d.ui.storage.saves;
+            let restored = medium(actual, &cart_type);
+            assert_eq!(restored.data, expected_bytes);
+            assert_eq!(actual.mempak.data, expected.mempak.data);
+            assert_eq!(actual.sdcard.data, expected.sdcard.data);
+            assert_eq!(actual.romsave.data, expected.romsave.data);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn transfer_pak_preserves_ram_and_both_clock_trailer_sizes() {
+        use device::controller::gbcart;
+        let dir = sandbox("transfer");
+        let path = dir.join("transfer.ram");
+        let mut rom = [0; 0x150];
+        rom[0x147] = 0x10;
+        rom[0x149] = 2;
+        let mut cart = gbcart::GbCart::default();
+        gbcart::init(&mut cart, &rom, &[0x42; 8192]);
+        cart.rtc_regs = [20, 12, 9, 65, 0x40]; // halted
+        cart.rtc_regs_latch = [5, 8, 9, 65, 0x40];
+        gbcart::save(&mut cart, 0, &path.to_str().unwrap().to_owned());
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(bytes.len(), 8192 + 48);
+        for len in [8192 + 44, 8192 + 48] {
+            let mut restored = gbcart::GbCart::default();
+            gbcart::init(&mut restored, &rom, &bytes[..len]);
+            assert_eq!(restored.ram, cart.ram);
+            assert_eq!(restored.rtc_regs, cart.rtc_regs);
+            assert_eq!(restored.rtc_regs_latch, cart.rtc_regs_latch);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn failed_replacement_and_retry_keep_the_last_good_bytes() {
         use std::fs;
@@ -735,6 +958,40 @@ mod tests {
             fs::remove_file(path).unwrap();
         }
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_writeback_sectors_leave_the_entire_card_unchanged() {
+        let dir = sandbox("sectors");
+        let mut d = fresh_save_device(&dir);
+        d.ui.storage.save_type = vec![SaveTypes::Eeprom16k];
+        d.ui.storage.saves.write_to_disk = false;
+        d.ui.storage.saves.sdcard.data = vec![0x44; 2048];
+        for (i, chunk) in
+            d.ui.storage
+                .saves
+                .eeprom
+                .data
+                .as_chunks_mut::<512>()
+                .0
+                .iter_mut()
+                .enumerate()
+        {
+            chunk.fill(i as u8);
+        }
+        schedule_save(&mut d, SaveTypes::Eeprom16k);
+        d.cart.sc64.writeback_sector = vec![1, 2, 3, u32::MAX];
+        assert!(!flush_saves(&mut d));
+        assert_eq!(d.ui.storage.saves.sdcard.data, [0x44; 2048]);
+        assert!(d.ui.storage.saves.eeprom.write_pending);
+        assert!(!d.ui.storage.paths.sdcard_file_path.exists());
+        d.cart.sc64.writeback_sector[3] = 0;
+        assert!(flush_saves(&mut d));
+        let disk = std::fs::read(&d.ui.storage.paths.sdcard_file_path).unwrap();
+        for (chunk, expected) in disk.as_chunks::<512>().0.iter().zip([3, 0, 1, 2]) {
+            assert_eq!(*chunk, [expected; 512]);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

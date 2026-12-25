@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import accuracy
+from gameplay import audio_events
 import compare_runs as pairs
 from profile_player import intervals
 
@@ -25,6 +26,28 @@ Slowest tests: saturation (1.00s)
 
 def parse(text):
     return accuracy.parse(text, 'base') | dict(revision='test', sha256='same')
+
+
+class AudioTrace(unittest.TestCase):
+    def test_missing_fields_and_short_recovery_are_visible(self):
+        trace = ('field,time_us,hz,in_frames,queued_frames,available_bytes,pad_frames,output_period_us\n'
+                 '8,1000,32000,1000,0,0,320,23220\n'
+                 '9,17700,32000,80,800,500,0,23220\n'
+                 '21,218500,32000,230,7,0,1000,23220\n'
+                 '22,235200,32000,534,7,0,780,23220\n')
+        row = dict(audio_empty=3, audio_queue=dict(submissions=4, initial_empty=1, later_empty=2))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'queue.csv'
+            path.write_text(trace)
+            events = audio_events(path, row)
+            self.assertEqual([e['fields_without_submission'] for e in events], [None, 11, 0])
+            self.assertEqual([e['interval_us'] for e in events], [None, 200800, 16700])
+            self.assertEqual(events[0]['padding_us'], 10000)
+            for bad in (trace.rsplit('22,', 1)[0], trace.replace('218500', '2'),
+                        trace.replace('500,0,23220', '0,0,23220'), trace.replace('pad_frames', 'bytes')):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    audio_events(path, row)
 
 
 class Accuracy(unittest.TestCase):
@@ -77,6 +100,27 @@ class Accuracy(unittest.TestCase):
         after['sections']['Base']['total'] -= 1
         with self.assertRaises(ValueError):
             accuracy.compare(before, after)
+
+    def test_isolated_hazards_keep_original_assertions_and_identity(self):
+        names = ['Random (read early)', 'MTC0/MFC0 COUNT hazards',
+                 'SoftwareInterrupt1 (enabled, hazard)',
+                 'SoftwareInterrupt1 (enable but disable right away)',
+                 'SoftwareInterrupt12 (enable and disable after one nop)']
+        text = ''.join(f'Running {name}...\n' for name in names)
+        text += ('n64-systemtest 3.0.0 (base=0 timing=0 cycle=0 cp0-hazards=1)\n'
+                 'CP0-hazards: Failed 0 of 5 tests (100% success rate)\nSlowest tests: example\n')
+        before = json.loads(Path(__file__).with_name('nemu-isolated-cop0hazard.json').read_text())
+        parsed = accuracy.parse(text, accuracy.CP0_ISOLATED)
+        after = before | parsed
+        self.assertEqual(accuracy.compare(before, after), 0)
+        self.assertEqual(parsed['names_digest'], accuracy.parse(text, 'cop0hazard')['names_digest'])
+        for bad in (text.replace('0 of 5', '0 of 4'), text.replace(names[0], names[1]),
+                    text.replace('base=0', 'base=1')):
+            with self.assertRaises(ValueError):
+                accuracy.parse(bad, accuracy.CP0_ISOLATED)
+        for change in (dict(group='cop0hazard'), dict(patch_sha256='different'), dict(failed=1)):
+            with self.assertRaises(ValueError):
+                accuracy.compare(before, after | change)
 
     def test_changed_failure_same_total(self):
         before = parse(SAMPLE)

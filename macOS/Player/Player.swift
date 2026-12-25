@@ -132,9 +132,12 @@ final class Player: NSObject {
     }
   }
 
-  private func showMenu() {
+  private func showMenu(_ state: CartelloMenuState) {
     guard overlay == nil, let content = gameWindow?.contentView else { return }
-    let model = PauseMenu(title: title, rumble: settings.rumble)
+    let identifier = state.cheat_id.map { String(cString: $0) } ?? ""
+    let model = PauseMenu(title: title, rumble: settings.rumble) {
+      try CheatBook(identifier: identifier)
+    }
     updateHints(model)
     let view = NSHostingView(rootView: PauseView(menu: model))
     view.sizingOptions = []
@@ -177,7 +180,7 @@ final class Player: NSObject {
 
   private func handleMenu(_ state: CartelloMenuState?) {
     if let state {
-      showMenu()
+      showMenu(state)
       if let menu {
         menu.updateSlot(Int(state.slot), modified: state.modified, result: state.result)
         menu.volume = Int((state.volume * 100).rounded())
@@ -250,7 +253,8 @@ final class Player: NSObject {
       var actions: [(String, String, GameCommand)] = [
         ("Pause or Resume", "p", .pause), ("Save State", "s", .save),
         ("Load State", "l", .load), ("Fast Forward", "f", .fastForward),
-        ("Show Frame Rate", "i", .frameRate), ("Retry Failed Saves", "", .retrySaves),
+        ("Show Frame Rate", "i", .frameRate), ("GameShark Button", "g", .cheatButton),
+        ("Retry Failed Saves", "", .retrySaves),
       ]
       if settings.rewind { actions.append(("Rewind", "r", .rewind)) }
       actions.append(("Stop Game", "w", .stop))

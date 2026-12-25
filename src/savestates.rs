@@ -96,6 +96,9 @@ pub struct Savestate {
     // Opaque progress from an existing state must survive a save or rewind
     // when the achievements service is absent or inactive.
     preserved_progress: Vec<u8>,
+    // A single spare snapshot shared with the serial writer. Take ownership
+    // before use so compression cannot race the next capture or load.
+    spare: std::sync::Arc<std::sync::Mutex<Option<SavestateData>>>,
     pub save_state: bool,
     pub load_state: bool,
     pub load_rewind: bool,
@@ -104,6 +107,14 @@ pub struct Savestate {
 }
 
 impl Savestate {
+    fn take_spare(&self) -> SavestateData {
+        self.spare
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(SavestateData::new)
+    }
+
     fn capture_progress(&self, output: &mut Vec<u8>) {
         #[cfg(feature = "achievements")]
         {
@@ -139,15 +150,46 @@ pub struct SavestateData {
     saves: ui::storage::Saves,
     rdp_state: Vec<u8>,
     ra_state: Vec<u8>,
+    encoded: Vec<u8>,
 }
 
 impl SavestateData {
+    // Decode only into an isolated snapshot. A partial or corrupt archive is
+    // discarded without mutating the live device or the next capture.
+    fn read_slot(&mut self, path: &std::path::Path) -> Option<()> {
+        let archive =
+            device::bounded_read(std::fs::File::open(path).ok()?, 512 * 1024 * 1024).ok()?;
+        ui::storage::decompress_into(&archive, "device", &mut self.encoded).ok()?;
+        let mut decoder = postcard::Deserializer::from_bytes(&self.encoded);
+        device::Device::deserialize_in_place(&mut decoder, &mut self.device).ok()?;
+        ui::storage::decompress_into(&archive, "saves", &mut self.encoded).ok()?;
+        self.saves = postcard::from_bytes(&self.encoded).ok()?;
+        ui::storage::decompress_into(&archive, "rdp_state", &mut self.rdp_state).ok()?;
+        if self.rdp_state.len() < ui::video::state_size() {
+            return None;
+        }
+        ui::storage::decompress_into(&archive, "ra_state", &mut self.ra_state).ok()?;
+        Some(())
+    }
+
+    fn recycle(self, spare: &std::sync::Mutex<Option<Self>>) {
+        // Avoid keeping unusually large custom or SD-card snapshots alive.
+        if self.encoded.capacity() <= 32 * 1024 * 1024
+            && self.saves.sdcard.data.is_empty()
+            && self.rdp_state.capacity() <= 16 * 1024 * 1024
+            && self.ra_state.capacity() <= 1024 * 1024
+        {
+            *spare.lock().unwrap() = Some(self);
+        }
+    }
+
     fn new() -> SavestateData {
         SavestateData {
             device: device::Device::new(false),
             saves: ui::storage::Saves::default(),
             rdp_state: Vec::new(),
             ra_state: Vec::new(),
+            encoded: Vec::new(),
         }
     }
 }
@@ -225,7 +267,7 @@ fn capture_state(
             })
             .unwrap_or_else(SavestateData::new)
     } else {
-        SavestateData::new()
+        device.ui.savestate.take_spare()
     };
 
     state.rdp_state.resize(ui::video::state_size(), 0);
@@ -244,11 +286,13 @@ fn capture_state(
     let save_path = device.ui.storage.paths.savestate_file_path.clone();
     let save_state_slot = device.ui.storage.save_state_slot;
 
+    let spare = device.ui.savestate.spare.clone();
     device.ui.storage.writer.enqueue(move |pending| {
-        let compressed_file = if let Ok(device_data) = postcard::to_stdvec(&state.device)
+        state.encoded.clear();
+        let compressed_file = if postcard::to_io(&state.device, &mut state.encoded).is_ok()
             && let Ok(saves_data) = postcard::to_stdvec(&state.saves)
             && let Ok(compressed_file) = ui::storage::compress_file(&[
-                (&device_data, "device"),
+                (&state.encoded, "device"),
                 (&saves_data, "saves"),
                 (&state.rdp_state, "rdp_state"),
                 (&state.ra_state, "ra_state"),
@@ -265,6 +309,7 @@ fn capture_state(
             true
         };
 
+        state.recycle(&spare);
         if let Some(completion) = completion {
             let _ = completion.send(!error);
         } else if error {
@@ -294,14 +339,15 @@ pub fn load_savestate(
         return false;
     }
 
-    // Avoid loading stale data when an immediate save failed.
-    if !rewind && !device.ui.storage.writer.finish() {
+    let rollback = rewind && rewind_frame.is_some();
+    // The state replaces cartridge RAM too. Leave the running game intact if
+    // its newest writes cannot be committed. Rollback is entirely in memory.
+    if !rollback && !ui::storage::flush_saves(device) {
         if device.ui.apple.is_some() {
             println!("CARTELLO_V1 LOAD failed");
         }
         return false;
     }
-    let rollback = rewind && rewind_frame.is_some();
     let loaded = if rewind && let Some(rewind_frame) = rewind_frame {
         // Keep the entry: GGRS does not re-save the frame it rolls back to, and may
         // roll back to the same frame again (e.g. late inputs from another player).
@@ -312,35 +358,23 @@ pub fn load_savestate(
         } else {
             false
         }
+    } else if rewind {
+        device
+            .ui
+            .savestate
+            .rewind_pool
+            .pop_last()
+            .is_some_and(|(_, state)| apply_state(device, &state, true))
     } else {
-        let state_data = if rewind {
-            device
-                .ui
-                .savestate
-                .rewind_pool
-                .pop_last()
-                .map(|(_key, state)| state)
-        } else if let Ok(savestate) =
-            std::fs::File::open(&device.ui.storage.paths.savestate_file_path)
-                .and_then(|file| device::bounded_read(file, 512 * 1024 * 1024))
-            && let Ok(device_data) = ui::storage::decompress_file(&savestate, "device")
-            && let Ok(saves_data) = ui::storage::decompress_file(&savestate, "saves")
-            && let Ok(rdp_state) = ui::storage::decompress_file(&savestate, "rdp_state")
-            && rdp_state.len() >= ui::video::state_size()
-            && let Ok(ra_state) = ui::storage::decompress_file(&savestate, "ra_state")
-            && let Ok(state) = postcard::from_bytes::<Box<device::Device>>(&device_data)
-            && let Ok(saves) = postcard::from_bytes(&saves_data)
-        {
-            Some(SavestateData {
-                device: state,
-                saves,
-                rdp_state,
-                ra_state,
-            })
-        } else {
-            None
-        };
-        state_data.is_some_and(|state| apply_state(device, &state, true))
+        let mut state = device.ui.savestate.take_spare();
+        let loaded = state
+            .read_slot(&device.ui.storage.paths.savestate_file_path)
+            .is_some()
+            && apply_state(device, &state, true);
+        if loaded {
+            state.recycle(&device.ui.savestate.spare);
+        }
+        loaded
     };
 
     if device.ui.apple.is_some() && !rewind && !rollback {
@@ -353,6 +387,8 @@ pub fn load_savestate(
             ui::audio::reset_game_audio(device);
         }
         if !rewind {
+            // Don't rewind into the discarded timeline after a slot load.
+            device.ui.savestate.rewind_pool.clear();
             ui::video::onscreen_message(
                 &format!(
                     "Savestate loaded from slot {}",
@@ -388,10 +424,10 @@ pub fn load_savestate(
 
 /// Restore emulator state from `state`. The ROMs are not part of the savestate and are kept.
 ///
-/// `run_cheats` must be false for netplay rollback loads: the state was saved after cheats
+/// `offline` must be false for netplay rollback loads: the state was saved after cheats
 /// already ran for that frame, and re-applying them only on the peer that rolls back would
 /// make its RAM diverge from peers that did not roll back.
-fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: bool) -> bool {
+fn apply_state(device: &mut device::Device, state: &SavestateData, offline: bool) -> bool {
     if device.rdram.size != state.device.rdram.size
         || device.rdram.mem.len() != state.device.rdram.mem.len()
     {
@@ -403,8 +439,17 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
     device.ui.savestate.last_rewind_saved = state.device.vi.elapsed_time;
 
     // clone_from keeps the RDRAM allocation (same size), so its address does not change.
+    // Keep the serialized layout for older players. Loading or rewinding an
+    // offline game must not reactivate codes the player has since disabled.
+    let active = offline.then(|| std::mem::take(&mut device.cheats));
     device.clone_state(&state.device);
+    if let Some(active) = active {
+        device.cheats = active;
+    }
     device.ui.storage.saves.copy_from(&state.saves);
+    if offline {
+        device.ui.storage.saves.clear_pending();
+    }
 
     device::memory::init(device);
     if device.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_MODE != 0 {
@@ -436,7 +481,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
 
     device.ui.savestate.restore_progress(&state.ra_state);
 
-    if run_cheats && device.cheats.enabled {
+    if offline && device.cheats.enabled {
         cheats::execute_cheats(device);
     }
 

@@ -78,7 +78,7 @@ def main():
         src = args.app.resolve()
         subprocess.run(['codesign', '--verify', '--deep', '--strict', src], check=True)
         copy = root / 'Probe é.app'
-        shutil.copytree(src, copy)
+        shutil.copytree(src, copy, symlinks=True)
         harness = copy / 'Contents/MacOS/MacTests'
         shutil.copy2(src.parent / 'MacTests', harness)
 

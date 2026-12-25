@@ -20,7 +20,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         app = root / "AccessProbe.app"
-        shutil.copytree(ROOT / "target/Cartello.app", app)
+        shutil.copytree(ROOT / "target/Cartello.app", app, symlinks=True)
         contents = app / "Contents"
         info = contents / "Info.plist"
         plist = plistlib.loads(info.read_bytes())
@@ -39,6 +39,11 @@ def main():
         flags = ["--options", "runtime", "--timestamp=none"] if identity != "-" else []
         for lib in sorted((contents / "Frameworks").glob("*.dylib")):
             run("codesign", "-fs", identity, *flags, lib)
+        if identity != "-":
+            import sys
+            sys.path.insert(0, str(ROOT / "macOS/Dependencies"))
+            import sparkle
+            sparkle.sign_framework(contents / sparkle.FRAMEWORK, ["codesign", "-fs", identity, *flags])
         for subject, entitlement in [(contents / "MacOS/CartelloPlayer", "child"), (app, "prod")]:
             run("codesign", "-fs", identity, *flags, "--entitlements",
                 f"data/macos/entitlements_{entitlement}.plist", subject)
@@ -47,6 +52,7 @@ def main():
         folder.mkdir()
         game = root / "Synthetic.z64"
         data = bytearray(video_test(fill=True))
+        data[0x10:0x18] = bytes.fromhex("02B1538F C94B88D0")
         data[0x3b:0x3f] = b"NFXE"
         game.write_bytes(data)
         member = root / "First.n64"

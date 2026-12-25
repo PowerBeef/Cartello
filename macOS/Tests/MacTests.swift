@@ -26,6 +26,8 @@ enum Tests {
     }
     try await accessTests()
     try await coverTests()
+    try cheatTests()
+    try updateTests()
     windowTests()
     libraryLayoutTests()
     pauseLayoutTests()
@@ -176,10 +178,94 @@ enum Tests {
     print("Passed migration, non-replacement, relinking, pipe framing and save status tests.")
   }
 
+  @MainActor static func cheatTests() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let identifier = "001A3BD0-AFB3DE1A-C:46"
+    let filename = "001A3BD0-AFB3DE1A-C46.json"
+    let legacy = root.appending(path: "cheats.json")
+    let previous = Data(#"{"cheats":{"001A3BD0-AFB3DE1A-C:46":{"Health":null}}}"#.utf8)
+    try previous.write(to: legacy)
+    let fixture =
+      #"{"Health":{"data":["80000000 0001"],"note":""},"Lives":{"data":["80000002 00??"],"note":"Pick lives","options":{"3":"03","99":"63"}}}"#
+    try Data(fixture.utf8).write(to: root.appending(path: filename))
+    func load() throws -> CheatBook {
+      try CheatBook(identifier: identifier, config: root, resources: root)
+    }
+    var book = try load()
+    let trigger = CheatEntry(
+      id: "Press F9\\Trigger", note: "Press F9", data: ["88000001 0001"], options: nil)
+    check(trigger.label == "Press ⌘G › Trigger" && !trigger.instructions.contains("F9"))
+    let health = book.entries[0]
+    let lives = book.entries[1]
+    check(book.count == 1 && book.enabled(health))
+    book.select(lives, on: true, option: "wrong")
+    check(book.count == 1)
+    book.select(lives, on: true, option: "99")
+    try book.save()
+    check(try load().option(lives) == "99")
+    check(try load().enabled(health))
+    book.disableAll()
+    try book.save()
+    check(try load().count == 0)
+    check(try Data(contentsOf: legacy) == previous)
+    for code in [
+      "ZZ000000 1111", "80FFFFFF 1234", "81000000 1234\nD0000000 0000", "50000101 0001",
+      "50000201 0001\n817ffffe 1111", "80000000 +FFF",
+    ] {
+      check((try? CheatBook.codes(code)) == nil)
+    }
+    try book.saveCustom(name: "Trigger", text: "88000002 00ff")
+    check(book.count == 0)
+    book.select(book.entries[0], on: true)
+    check(book.hasButton)
+    try book.saveCustom(name: "Action", text: "88000002 00fe", replacing: book.entries[0])
+    try book.save()
+    check(try load().hasButton && book.count == 1)
+    book.remove(book.entries[0])
+    check(book.count == 0 && book.profile.custom.isEmpty)
+    try book.save()
+    let menu = PauseMenu(title: "Fixture", rumble: false, cheatLoader: { try load() })
+    menu.activate(.cheats)
+    menu.handle(.select)
+    check(menu.book?.enabled(health) == true && menu.pending == .reloadCheats)
+    menu.handle(.down)
+    menu.handle(.select)
+    check(menu.page == .variants(1) && menu.focus == .option(0))
+    menu.handle(.down)
+    menu.handle(.select)
+    check(menu.page == .cheats && menu.focus == .cheat(1))
+    check(try load().option(lives) == "3")
+    menu.activate(.disableCheats)
+    check(try load().count == 0)
+    menu.handle(.back)
+    check(menu.page == .main && menu.focus == .cheats)
+    for index in 0...7 { try book.saveCustom(name: "Example \(index)", text: "80000000 0001") }
+    try book.save()
+    menu.activate(.cheats)
+    menu.handle(.right)
+    check(menu.cheatPage == 1 && menu.focus == .cheat(5))
+    menu.handle(.left)
+    check(menu.cheatPage == 0 && menu.focus == .cheat(0))
+    check(
+      try CheatBook(identifier: "001A3BD0-AFB3DE1A-C:45", config: root, resources: root).entries
+        .isEmpty)
+    check((try? CheatBook(identifier: "../", config: root, resources: root)) == nil)
+    let override = root.appending(path: "Cheats").appending(path: filename)
+    try Data("broken".utf8).write(to: override)
+    check((try? load()) == nil)
+    check(try Data(contentsOf: override) == Data("broken".utf8))
+    print(
+      "Passed offline cheat matching, options, custom codes, pause navigation and legacy overrides."
+    )
+  }
+
   static func coverTests() async throws {
     func header(_ code: String, swap: Int = 0) -> Data {
       var raw = [UInt8](repeating: 0, count: 4096)
       raw.replaceSubrange(0..<4, with: [0x80, 0x37, 0x12, 0x40])
+      raw.replaceSubrange(0x10...0x17, with: [0x00, 0x1A, 0x3B, 0xD0, 0xAF, 0xB3, 0xDE, 0x1A])
       raw.replaceSubrange(0x3b...0x3e, with: code.utf8)
       return Data(raw.indices.map { raw[$0 ^ swap] })
     }
@@ -213,6 +299,9 @@ enum Tests {
     let littleEndian = root.appending(path: "Reversed.n64")
     try header("CZLE", swap: 3).write(to: littleEndian)
     check(CartridgeHeader.read(littleEndian) == expected)
+    for file in [game, copy, littleEndian] {
+      check(CartridgeHeader.cheatID(for: file) == "001A3BD0-AFB3DE1A-C:45")
+    }
     try Data("Read me".utf8).write(to: root.appending(path: "Info.txt"))
     for ext in ["zip", "7z"] {
       let archive = root.appending(path: "Multiple files." + ext)
@@ -226,6 +315,7 @@ enum Tests {
       tar.waitUntilExit()
       check(tar.terminationStatus == 0)
       check(CartridgeHeader.read(archive) == expected)
+      check(CartridgeHeader.cheatID(for: archive) == "001A3BD0-AFB3DE1A-C:45")
     }
 
     let custom = root.appending(path: "Choices")
@@ -387,6 +477,58 @@ enum Tests {
       automatic(5120, 2880, list: true).thumbnailWidth
         == automatic(3440, 1440, list: true).thumbnailWidth)
     print("Passed automatic and manual library sizing checks for grid and list.")
+  }
+
+  @MainActor static func updateTests() throws {
+    let now = Date()
+    check(UpdatePolicy.delay(since: nil, now: now, failed: false) == 0)
+    check(UpdatePolicy.delay(since: now, now: now, failed: false) == 86400)
+    check(UpdatePolicy.delay(since: now, now: now, failed: true) == 3600)
+    check(UpdatePolicy.delay(since: now.addingTimeInterval(60), now: now, failed: false) == 0)
+    check(UpdatePolicy.displayVersion("1.0.0") == "1.0")
+    check(UpdatePolicy.displayVersion("1.0.1") == "1.0.1")
+    check(UpdatePolicy.displayVersion("1.0") == "1.0")
+    check(UpdatePolicy.newer("1.10.0", than: "1.9.9"))
+    for value in ["1.9.9", "1.9.0", "1.10", "v2.0.0", "2.1.0-beta", "2.-1.0", "02.0.0", "2.3.4/"] {
+      check(!UpdatePolicy.newer(value, than: "1.9.9"))
+    }
+    let expected =
+      "https://github.com/PowerBeef/Cartello/releases/download/v1.0.1/Cartello-macOS-arm64.zip"
+    check(UpdatePolicy.accepts(URL(string: expected), version: "1.0.1", current: "1.0.0"))
+    for other in [
+      expected + "?mirror", expected.replacing("PowerBeef", with: "other"),
+      expected.replacing("arm64", with: "internal"), expected.replacing("https", with: "http"),
+    ] {
+      check(!UpdatePolicy.accepts(URL(string: other), version: "1.0.1", current: "1.0.0"))
+    }
+    let metadata =
+      #"{"tag_name":"v1.0.1","prerelease":false,"draft":false,"assets":[{"name":"Cartello-macOS-arm64.zip"}]}"#
+    func parse(_ value: String, _ code: Int = 200) throws -> String? {
+      try UpdatePolicy.publicRelease(Data(value.utf8), status: code, current: "1.0.0")
+    }
+    check(try parse(metadata) == "1.0.1")
+    check(try parse(metadata.replacing("v1.0.1", with: "v1.0.0")) == nil)
+    check(try parse("", 404) == nil)
+    for field in ["prerelease", "draft"] {
+      check(try parse(metadata.replacing("\"\(field)\":false", with: "\"\(field)\":true")) == nil)
+    }
+    check(try parse(metadata.replacing("arm64", with: "source")) == nil)
+    do {
+      _ = try parse(metadata, 403)
+      fail("Rejected request was treated as a release")
+    } catch is URLError {}
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = Library(store: root.appending(path: "Library.json"))
+    check(library.canUpdate)
+    library.reviewingUpdate = true
+    check(!library.canUpdate)
+    library.add([root], play: true)
+    check(!library.importing && library.playing == nil)
+    library.reviewingUpdate = false
+    library.error = "Pending save"
+    check(!library.canUpdate)
+    print("Passed stable release, update timing, source, origin and library interlock checks.")
   }
 
   static func pauseLayoutTests() {

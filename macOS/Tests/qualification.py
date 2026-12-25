@@ -79,7 +79,7 @@ def state_matrix(app, root, small):
 def isolation(app, root):
     game = initialize(root)
     local = root / "Moved é.app"
-    shutil.copytree(app, local)
+    shutil.copytree(app, local, symlinks=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", local], check=True)
     path = local / "Contents"
     helper = path / "MacOS/CartelloPlayer"

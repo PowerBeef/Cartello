@@ -92,9 +92,13 @@ final class PauseMenu {
     case resume, slot, save, load, capture, settings, exit
     case volume, frameRate, speed, rumble, back
     case cancel, confirm
+    case cheats, cheatPage, cheatButton, disableCheats
+    case cheat(Int)
+    case option(Int)
   }
   enum Page: Equatable {
-    case main, settings
+    case main, settings, cheats
+    case variants(Int)
     case confirm(Item)
   }
   let title: String
@@ -113,7 +117,14 @@ final class PauseMenu {
   var failed = false
   @ObservationIgnored var pending: GameCommand?
 
-  init(title: String, rumble: Bool) {
+  let cheatLoader: (() throws -> CheatBook)?
+  private(set) var book: CheatBook?
+  private(set) var cheatPage = 0
+  private(set) var variants: [String] = []
+  static let pageSize = 5
+
+  init(title: String, rumble: Bool, cheatLoader: (() throws -> CheatBook)? = nil) {
+    self.cheatLoader = cheatLoader
     self.title = title
     self.rumble = rumble
   }
@@ -123,7 +134,19 @@ final class PauseMenu {
     case .main:
       var choices: [Item] = [.resume, .slot, .save]
       if saved != nil { choices.append(.load) }
-      return choices + [.capture, .settings, .exit]
+      choices += [.capture, .settings]
+      if cheatLoader != nil { choices.append(.cheats) }
+      return choices + [.exit]
+    case .cheats, .variants:
+      var rows: [Item] = pageCount > 1 ? [.cheatPage] : []
+      if page == .cheats {
+        rows += visibleRows.map(Item.cheat)
+        if book?.hasButton == true { rows.append(.cheatButton) }
+        if book?.count != 0 { rows.append(.disableCheats) }
+      } else {
+        rows += visibleRows.map(Item.option)
+      }
+      return rows + [.back]
     case .settings: return [.volume, .frameRate, .speed, .rumble, .back]
     case .confirm: return [.cancel, .confirm]
     }
@@ -162,6 +185,7 @@ final class PauseMenu {
     case .left, .right:
       let next = input == .right
       switch focus {
+      case .cheatPage, .cheat, .option: turnPage(forward: next)
       case .volume: pending = next ? .volumeUp : .volumeDown
       case .slot: pending = next ? .nextSlot : .previousSlot
       case .save, .load: focus = next && saved != nil ? .load : .save
@@ -179,6 +203,38 @@ final class PauseMenu {
     focus = item
     message = nil
     switch item {
+    case .cheats:
+      do {
+        book = try cheatLoader?()
+        page = .cheats
+        cheatPage = 0
+        focus = book?.entries.isEmpty == false ? .cheat(0) : .back
+      } catch { notify(error.localizedDescription, failed: true) }
+    case .cheatPage: turnPage(forward: true)
+    case .cheat(let i):
+      guard let book else { return }
+      let entry = book.entries[i]
+      if entry.options != nil {
+        variants = entry.choices
+        let selected =
+          book.option(entry).flatMap { variants.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        page = .variants(i)
+        cheatPage = selected / Self.pageSize
+        focus = .option(selected)
+      } else {
+        changeCheats { $0.select(entry, on: !book.enabled(entry)) }
+      }
+    case .option(let index):
+      guard case .variants(let i) = page, let entry = book?.entries[i] else { return }
+      let value = index == 0 ? nil : variants[index - 1]
+      back()
+      changeCheats { $0.select(entry, on: index != 0, option: value) }
+    case .disableCheats:
+      changeCheats { $0.disableAll() }
+      focus = .back
+    case .cheatButton:
+      pending = .cheatButton
+      notify("GameShark button pressed")
     case .resume: pending = .pause
     case .slot: pending = .nextSlot
     case .save where saved == nil: pending = .save
@@ -209,10 +265,51 @@ final class PauseMenu {
   private func back() {
     switch page {
     case .main: pending = .pause
+    case .cheats: focus = .cheats
+    case .variants(let index):
+      page = .cheats
+      cheatPage = index / Self.pageSize
+      focus = .cheat(index)
+      message = nil
+      return
     case .settings: focus = .settings
     case .confirm(let item): focus = item
     }
     page = .main
     message = nil
+  }
+}
+
+extension PauseMenu {
+  private var rowCount: Int {
+    page == .cheats ? book?.entries.count ?? 0 : variants.count + 1
+  }
+
+  var pageCount: Int { max(1, (rowCount + Self.pageSize - 1) / Self.pageSize) }
+
+  var visibleRows: Range<Int> {
+    let start = cheatPage * Self.pageSize
+    return start..<min(start + Self.pageSize, rowCount)
+  }
+
+  private func turnPage(forward: Bool) {
+    guard pageCount > 1 else { return }
+    message = nil
+    cheatPage = (cheatPage + (forward ? 1 : -1) + pageCount) % pageCount
+    if focus != .cheatPage {
+      focus = page == .cheats ? .cheat(visibleRows.lowerBound) : .option(visibleRows.lowerBound)
+    }
+  }
+
+  private func changeCheats(_ edit: (inout CheatBook) -> Void) {
+    guard var next = book else { return }
+    edit(&next)
+    do {
+      try next.save()
+      book = next
+      pending = .reloadCheats
+    } catch {
+      notify("Can’t save cheats. Check disk space and permissions.", failed: true)
+    }
   }
 }

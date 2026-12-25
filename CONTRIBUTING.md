@@ -35,6 +35,7 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Area | Start here |
 | --- | --- |
 | SwiftUI library, settings, artwork and launch errors | [macOS/App](macOS/App) |
+| Offline cheats and GameShark codes | [CheatSheet.swift](macOS/App/CheatSheet.swift), [Cheats.swift](macOS/Shared/Cheats.swift), [execution](src/cheats.rs) and [integration test](macOS/Tests/cheats.py) |
 | Native controller discovery, mapping and profiles | [NativePad.swift](macOS/Shared/NativePad.swift), [PadMapping.swift](macOS/Shared/PadMapping.swift), [ControllerProfiles.swift](macOS/Shared/ControllerProfiles.swift) |
 | Port assignment, settings encoding and renderer selection | [macOS/Shared](macOS/Shared) |
 | Player process and Swift-to-Rust interface | [macOS/Player](macOS/Player) and [src/ui/apple.rs](src/ui/apple.rs) |
@@ -44,9 +45,10 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Mac dependency preparation and bundle checks | [macOS/Dependencies](macOS/Dependencies) |
 | Optional services | [Feature declarations](Cargo.toml) and [internal setup](macOS/README.md#optional-developer-services) |
 | Save compatibility | [Persistent data](src/ui/storage.rs) and [cross-version check](macOS/Tests/save_compatibility.py) |
+| Software updates | [Checks and prompts](macOS/App/SoftwareUpdates.swift) · [Version policy](macOS/App/UpdatePolicy.swift) · [Feed signing](macOS/Dependencies/sparkle.py) · [Release setup](macOS/Release.md#set-up-update-signing-on-the-release-mac) |
 | Project logo and Mac app icon | [Source artwork](data/icon/artwork.jpg) · [Icon generator](data/icon/generate.swift) |
 
-To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root and then `./macOS/build.sh` to rebuild the Mac icon set. Keep both generated PNGs with the source artwork.
+To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root. Keep the README logo and Mac icon PNGs together with the source artwork. Both full and Swift-only builds regenerate all ten icon sizes. The package audit checks the app’s icon reference, the complete size set and the 1024-pixel image against the Mac icon PNG.
 
 ## Choose checks for the change
 

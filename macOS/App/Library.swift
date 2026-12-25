@@ -72,6 +72,12 @@ final class Library {
   private var access: ROMAccess?
   private var canSave = true
   private(set) var migrating = false
+  var cheatGame: Game?
+  var reviewingUpdate = false
+  var canUpdate: Bool {
+    playing == nil && !stopping && !importing && !migrating && !reviewingUpdate
+      && error == nil && importSummary == nil && cheatGame == nil
+  }
   private var covers: URL { store.deletingLastPathComponent().appending(path: "Covers") }
   var importSummary: String?
   var section = SectionID.all
@@ -183,7 +189,7 @@ final class Library {
   }
 
   func add(_ urls: [URL], play: Bool = false) {
-    guard !urls.isEmpty, !migrating, canSave else { return }
+    guard !urls.isEmpty, !reviewingUpdate, !migrating, canSave else { return }
     let selections = urls.filter(\.isFileURL)
     let scopes = selections.filter { $0.startAccessingSecurityScopedResource() }
     let id = UUID()
@@ -233,7 +239,7 @@ final class Library {
   func relink(_ game: Game, to url: URL) throws {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    guard canSave, player == nil, !migrating,
+    guard canSave, player == nil, !reviewingUpdate, !migrating,
       let i = games.firstIndex(where: { $0.url == game.url }),
       let replacement = Game.discover([url]).first
     else { throw CocoaError(.fileReadCorruptFile) }
@@ -255,7 +261,7 @@ final class Library {
     panel.prompt = "Import Missing Data"
     panel.begin { [weak self] response in
       guard response == .OK, let source = panel.url, let self, self.canSave, self.player == nil,
-        !self.importing, !self.migrating
+        !self.importing, !self.reviewingUpdate, !self.migrating
       else { return }
       self.migrating = true
       let root = self.store.deletingLastPathComponent()
@@ -309,7 +315,7 @@ final class Library {
   }
 
   func launch(_ game: Game) {
-    guard !migrating else { return }
+    guard !reviewingUpdate, !migrating, cheatGame == nil else { return }
     guard player == nil else {
       showGame()
       return

@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 @main
 struct Cartello: App {
   @State private var library = Library()
+  #if !CARTELLO_INTERNAL
+    @State private var updates = SoftwareUpdates()
+    @Environment(\.scenePhase) private var scenePhase
+  #endif
   @Environment(\.openWindow) private var openWindow
 
   var body: some Scene {
@@ -13,7 +17,13 @@ struct Cartello: App {
       LibraryWindow(library: library)
         .frame(minWidth: 540, minHeight: 320)
         .background(WindowMonitor())
-        .disabled(library.migrating)
+        .disabled(library.migrating || library.reviewingUpdate)
+        #if !CARTELLO_INTERNAL
+          .environment(updates)
+          .task(id: updates.automatic && library.canUpdate && scenePhase == .active) {
+            if library.canUpdate && scenePhase == .active { await updates.schedule(in: library) }
+          }
+        #endif
         .overlay {
           if library.migrating {
             ProgressView("Importing previous data…").padding().background(
@@ -29,6 +39,7 @@ struct Cartello: App {
         } message: {
           Text(library.importSummary ?? "")
         }
+        .sheet(item: $library.cheatGame) { game in CheatSheet(game: game) }
         .onOpenURL { url in library.add([url], play: true) }
         .onAppear { library.pads.start() }
         .alert(
@@ -60,6 +71,16 @@ struct Cartello: App {
     .initialSize(width: 1040, height: 670)
     .commands {
       SidebarCommands()
+      #if !CARTELLO_INTERNAL
+        CommandGroup(after: .appInfo) {
+          Button(library.reviewingUpdate ? "Show Update…" : "Check for Updates…") {
+            updates.check(in: library)
+          }
+          .disabled(
+            !updates.enabled
+              || (!library.reviewingUpdate && (!library.canUpdate || updates.checking)))
+        }
+      #endif
       CommandGroup(after: .sidebar) {
         Menu("Library Item Size") {
           LibrarySizePicker().pickerStyle(.inline).labelsHidden()
@@ -67,13 +88,17 @@ struct Cartello: App {
       }
       CommandGroup(replacing: .newItem) {
         Button("Open and Play…") { library.choose(play: true) }.keyboardShortcut("o")
-          .disabled(library.playing != nil)
+          .disabled(library.playing != nil || library.reviewingUpdate)
         Button("Add Games…") { library.choose() }.keyboardShortcut(
-          "o", modifiers: [.command, .shift])
+          "o", modifiers: [.command, .shift]
+        ).disabled(library.reviewingUpdate)
         Button("Add Folder…") { library.choose(folder: true) }.keyboardShortcut(
-          "o", modifiers: [.command, .option])
+          "o", modifiers: [.command, .option]
+        ).disabled(library.reviewingUpdate)
         Button("Import Previous Data…") { library.choosePreviousData() }
-          .disabled(library.playing != nil || library.importing || library.migrating)
+          .disabled(
+            library.playing != nil || library.importing || library.migrating
+              || library.reviewingUpdate)
       }
       CommandMenu("Game") {
         Button("Show Game") { library.showGame() }.disabled(library.playing == nil)
@@ -95,9 +120,14 @@ struct Cartello: App {
         }
       }
     }
-    Settings { Preferences(library: library).background(WindowMonitor()) }
-      .windowResizability(.contentSize)
-      .initialSize(width: Preferences.idealSize.width, height: Preferences.idealSize.height)
+    Settings {
+      Preferences(library: library).background(WindowMonitor())
+        #if !CARTELLO_INTERNAL
+          .environment(updates)
+        #endif
+    }
+    .windowResizability(.contentSize)
+    .initialSize(width: Preferences.idealSize.width, height: Preferences.idealSize.height)
   }
 }
 
@@ -114,6 +144,9 @@ struct LibrarySizePicker: View {
 }
 
 struct LibraryWindow: View {
+  #if !CARTELLO_INTERNAL
+    @Environment(SoftwareUpdates.self) private var updates
+  #endif
   @Bindable var library: Library
   @State private var dropActive = false
   @AppStorage("listView") private var list = false
@@ -199,6 +232,11 @@ struct LibraryWindow: View {
         if let game = library.playing {
           PlaybackBar(library: library, game: game)
         }
+        #if !CARTELLO_INTERNAL
+          if let version = updates.available, library.canUpdate, !updates.checking {
+            UpdateNotice(library: library, updates: updates, version: version)
+          }
+        #endif
       }
       .overlay {
         if dropActive {
@@ -460,44 +498,17 @@ private struct GameTile: View {
         library.launch(game)
       } label: {
         layout {
-          ZStack {
-            if let cover {
-              Color.primary.opacity(0.06).overlay {
-                Image(decorative: cover.image, scale: 1).resizable().interpolation(.high)
-                  .scaledToFit()
-              }
-            } else {
-              CartridgePlaceholder()
-            }
-            if hovering && cover != nil {
-              Image(systemName: "play.fill").font(.system(size: (list ? 12 : 22) * scale))
-                .padding((list ? 6 : 14) * scale).foregroundStyle(.white).background(
-                  .black.opacity(0.6), in: Circle())
-            }
-          }.aspectRatio(1.45, contentMode: .fit).frame(width: list ? metrics.thumbnailWidth : nil)
-            .clipShape(.rect(cornerRadius: (list ? 9 : 16) * scale))
-          VStack(alignment: .leading, spacing: 4 * textScale) {
-            Text(game.name)
-              .font(.system(size: (titleSize * textScale).rounded(), weight: .semibold))
-              .lineLimit(2).truncationMode(.middle)
-            HStack {
-              Text(game.format).fixedSize()
-              if let date = game.lastPlayed {
-                ViewThatFits(in: .horizontal) {
-                  Text(date, format: .relative(presentation: .named)).fixedSize()
-                  Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                }
-              }
-            }
-            .font(.system(size: (captionSize * max(1, textScale)).rounded()))
-            .foregroundStyle(.secondary).lineLimit(1)
-          }.padding(.trailing, list ? 0 : 28 * textScale)
+          thumbnail
+          caption
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }
       .buttonStyle(.plain).help("Play \(game.name)").disabled(library.playing != nil)
       .accessibilityLabel("Play \(game.name)")
       .accessibilityValue(game.favorite ? "Favorite, \(game.format)" : game.format)
+      .accessibilityAction(named: "Cheats") {
+        if library.playing == nil { library.cheatGame = game }
+      }
       .accessibilityAction(named: "Locate Game") { library.locate(game) }
       .accessibilityAction(named: "Change Cover") { chooseCover() }
       .onHover { hovering = $0 }.animation(
@@ -509,26 +520,68 @@ private struct GameTile: View {
       let image = await CoverArt.shared.thumbnail(for: game.url)
       if !Task.isCancelled { cover = image }
     }
-    .contextMenu {
-      Button("Play") { library.launch(game) }.disabled(library.playing != nil)
-      Button(game.favorite ? "Remove from Favorites" : "Add to Favorites") {
-        library.favorite(game)
-      }
-      Divider()
+    .contextMenu { actions }
+  }
+
+  private var thumbnail: some View {
+    ZStack {
       if let cover {
-        Text(cover.detail)
+        Color.primary.opacity(0.06).overlay {
+          Image(decorative: cover.image, scale: 1).resizable().interpolation(.high)
+            .scaledToFit()
+        }
+      } else {
+        CartridgePlaceholder()
       }
-      Button("Change Cover…", systemImage: "photo") { chooseCover() }
-      if cover?.source == .custom {
-        Button("Reset Cover", systemImage: "arrow.counterclockwise") { updateCover(nil) }
+      if hovering && cover != nil {
+        Image(systemName: "play.fill").font(.system(size: (list ? 12 : 22) * scale))
+          .padding((list ? 6 : 14) * scale).foregroundStyle(.white).background(
+            .black.opacity(0.6), in: Circle())
       }
-      Divider()
-      Button("Locate Game…") { library.locate(game) }.disabled(library.playing != nil)
-      Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([game.url]) }
-      Divider()
-      Button("Remove from Library") { library.remove(game) }.disabled(
-        library.playing?.id == game.id)
+    }.aspectRatio(1.45, contentMode: .fit).frame(width: list ? metrics.thumbnailWidth : nil)
+      .clipShape(.rect(cornerRadius: (list ? 9 : 16) * scale))
+  }
+
+  @ViewBuilder private var actions: some View {
+    Button("Play") { library.launch(game) }.disabled(library.playing != nil)
+    Button("Cheats…", systemImage: "wand.and.stars") { library.cheatGame = game }.disabled(
+      library.playing != nil)
+    Button(game.favorite ? "Remove from Favorites" : "Add to Favorites") {
+      library.favorite(game)
     }
+    Divider()
+    if let cover {
+      Text(cover.detail)
+    }
+    Button("Change Cover…", systemImage: "photo") { chooseCover() }
+    if cover?.source == .custom {
+      Button("Reset Cover", systemImage: "arrow.counterclockwise") { updateCover(nil) }
+    }
+    Divider()
+    Button("Locate Game…") { library.locate(game) }.disabled(library.playing != nil)
+    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([game.url]) }
+    Divider()
+    Button("Remove from Library") { library.remove(game) }.disabled(
+      library.playing?.id == game.id)
+  }
+
+  private var caption: some View {
+    VStack(alignment: .leading, spacing: 4 * textScale) {
+      Text(game.name)
+        .font(.system(size: (titleSize * textScale).rounded(), weight: .semibold))
+        .lineLimit(2).truncationMode(.middle)
+      HStack {
+        Text(game.format).fixedSize()
+        if let date = game.lastPlayed {
+          ViewThatFits(in: .horizontal) {
+            Text(date, format: .relative(presentation: .named)).fixedSize()
+            Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+          }
+        }
+      }
+      .font(.system(size: (captionSize * max(1, textScale)).rounded()))
+      .foregroundStyle(.secondary).lineLimit(1)
+    }.padding(.trailing, list ? 0 : 28 * textScale)
   }
 
   private func chooseCover() {

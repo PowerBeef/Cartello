@@ -319,6 +319,11 @@ fn apply_controls(ui: &mut ui::Ui, callback: &CALL_BACK) {
 // Paused actions run at the same field boundary as normal manual saves.
 // No guest instructions run while navigating the menu.
 pub fn pause_loop(device: &mut device::Device, frame_time: f64) {
+    // Emulated time stops in the menu. Commit now and keep Retry available
+    // if the volume is temporarily unavailable.
+    if !device.online() {
+        ui::storage::flush_saves(device);
+    }
     let mut result = 0;
     let mut slot = None;
     let mut modified = 0;
@@ -356,12 +361,14 @@ pub fn pause_loop(device: &mut device::Device, frame_time: f64) {
                 result,
                 fast_forward: !state.enable_speedlimiter,
                 frame_rate: state.frame_rate,
+                cheat_id: ui.storage.cheat_id.as_ptr(),
             }
         });
         result = 0;
         if let Some(apple) = ui.apple {
-            apple.dispatch_command(ui, menu.as_ref());
+            apple.dispatch_command(device, menu.as_ref());
         }
+        let ui = &mut device.ui;
         let callback = poll_window(&mut ui.video);
         device.cpu.running = callback.emu_running;
         if !device.cpu.running {
@@ -396,7 +403,7 @@ pub fn pause_loop(device: &mut device::Device, frame_time: f64) {
 
 pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
     if let Some(apple) = device.ui.apple {
-        apple.dispatch_command(&mut device.ui, None);
+        apple.dispatch_command(device, None);
     }
     let mut speed_limiter_toggled = false;
     let callback = poll_window(&mut device.ui.video);

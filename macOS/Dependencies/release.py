@@ -10,6 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import tomllib
 
+import sparkle
 from archive import ROOT, archive, fingerprint
 from package import audit, core_record, require
 
@@ -67,7 +68,10 @@ def verify_build(build=None):
     return dict(commit=output("git", "rev-parse", "HEAD"), version=version(), build=info["CFBundleVersion"],
                 symbols=symbols, signature=fingerprint(CONTENTS / "_CodeSignature/CodeResources"),
                 images={p.name: fingerprint(p) for folder in ("Frameworks", "MacOS")
-                        for p in (CONTENTS / folder).iterdir()})
+                        for p in (CONTENTS / folder).iterdir() if p.is_file()},
+                updater={str(p.relative_to(CONTENTS)): fingerprint(p)
+                         for p in (CONTENTS / sparkle.FRAMEWORK).rglob("*")
+                         if p.is_file() and not p.is_symlink()})
 
 
 def source_archive():
@@ -105,13 +109,14 @@ def qualify(previous, tag, build):
     require(previous.is_absolute() and previous.is_dir() and previous.resolve() != APP.resolve(),
             "Supply a separate trusted previous app with an absolute path")
     command("codesign", "--verify", "--deep", "--strict", previous)
+    sparkle.validate_key(os.getenv("CARTELLO_SPARKLE_PUBLIC_KEY"))
     os.environ["CARTELLO_BUILD_NUMBER"] = build
     command("cargo", "fmt", "--all", "--", "--check")
     command("python3", "-B", "-m", "unittest", "discover", "-s", "macOS/Tests")
     command("python3", "-B", "macOS/Dependencies/shaders.py", "--validate")
     for args in (["test"], [], ["internal", "test"], ["internal"]):
         command("./macOS/build.sh", *args)
-    for test in (["invalid_inputs.py"], ["sandbox_access.py"], ["smoke.py"], ["smoke.py", "--internal", "--app", "target/internal/Cartello.app"],
+    for test in (["updates.py"], ["invalid_inputs.py"], ["sandbox_access.py"], ["cheats.py"], ["save_reliability.py"], ["smoke.py"], ["smoke.py", "--internal", "--app", "target/internal/Cartello.app"],
                  ["save_compatibility.py", "--previous", previous], ["qualification.py"],
                  ["qualification.py", "--only", "isolation", "--app", APP],
                  ["qualification.py", "--only", "validation"], ["qualification.py", "--only", "metal"]):
@@ -133,6 +138,11 @@ def distribute(tag, build):
     profile = os.environ.get("CARTELLO_NOTARY_PROFILE")
     require(identity and identity != "-" and profile, "Set SIGN_IDENTITY and CARTELLO_NOTARY_PROFILE")
     base = ["codesign", "--force", "--timestamp", "--options", "runtime", "-s", identity]
+    info = plistlib.loads((CONTENTS / "Info.plist").read_bytes())
+    with TemporaryDirectory() as temp:
+        sparkle.prepare(Path(temp))
+        sparkle.check_signer(Path(temp), info)
+    sparkle.sign_framework(CONTENTS / sparkle.FRAMEWORK, base)
     for lib in sorted((CONTENTS / "Frameworks").glob("*.dylib")):
         command(*base, lib)
     (CONTENTS / "Resources/core.json").write_text(json.dumps(core_record(CONTENTS, "user"), indent=2))
@@ -170,6 +180,15 @@ def distribute(tag, build):
         command("spctl", "--assess", "--type", "execute", "--verbose=4", extracted)
     require(ZIP.with_suffix(".zip.sha256").read_text() == fingerprint(ZIP) + "  " + ZIP.name + "\n",
             "Final checksum mismatch")
+    # Only sign the final verified, stapled bytes. Never use the submission ZIP.
+    with TemporaryDirectory() as temp:
+        sparkle.prepare(Path(temp))
+        sparkle.check_signer(Path(temp), info)
+        notes = (ROOT / "macOS/UpdateNotes.txt").read_text().strip()
+        sparkle.sign_feed(Path(temp), ZIP, version(), build, notes)
+    feed = TARGET / sparkle.FEED
+    feed.with_suffix(".xml.sha256").write_text(fingerprint(feed) + "  " + feed.name + "\n")
+    shutil.copyfile(feed, private / feed.name)
     shutil.copyfile(ZIP.with_suffix(".json"), private / ZIP.with_suffix(".json").name)
     print("Verified stapled app. Keep the private symbols, qualification record and notary log.")
 

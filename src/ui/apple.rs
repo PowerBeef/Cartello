@@ -21,14 +21,19 @@ pub struct MenuState {
     pub result: i32,
     pub fast_forward: bool,
     pub frame_rate: bool,
+    pub cheat_id: *const c_char,
 }
 
 impl Callbacks {
-    pub fn dispatch_command(self, ui: &mut ui::Ui, menu: Option<&MenuState>) {
+    pub fn dispatch_command(self, device: &mut crate::device::Device, menu: Option<&MenuState>) {
+        let ui = &mut device.ui;
         let code = (self.command)(menu.map_or(std::ptr::null(), std::ptr::from_ref));
         match code {
             0 => {}
             8 => ui.storage.writer.retry(),
+            14 if menu.is_some() => crate::cheats::reload(device),
+            14 => {}
+            15 => crate::cheats::press_button(device),
             12 | 13 if menu.is_some() => {
                 let step = if code == 12 { -0.05 } else { 0.05 };
                 let gain = (ui.audio.gain + step).clamp(0.0, 2.0);

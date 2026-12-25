@@ -8,8 +8,10 @@ import re
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import notices
+import sparkle
 
 HERE = Path(__file__).resolve().parent
 RUNTIME = HERE.parents[1] / "target/vulkan/runtime"
@@ -49,6 +51,24 @@ def core_record(contents, variant):
                 binary=hashlib.sha256(binary.read_bytes()).hexdigest())
 
 
+def cheat_catalog():
+    # Only the matching cartridge is read by the UI and core. Canonicalize
+    # legacy aliases at build time, rejecting conflicting duplicates.
+    games = {}
+    for key, entries in json.loads((HERE.parents[1] / "data/cheats.json").read_bytes()).items():
+        match = re.fullmatch(r"([0-9A-F]{8}-[0-9A-F]{8}-C):?([0-9A-F]{1,2})", key)
+        require(match, "Invalid cartridge identifier: " + key)
+        if not entries:
+            continue
+        name = match[1] + match[2].zfill(2) + ".json"
+        if key == "36FA35EB-E85E2E36-C:45":
+            # This historical entry writes to 0xDEC164, beyond 8 MiB RDRAM.
+            entries.pop("Infinite Turbo\\Player 2", None)
+        data = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
+        require(games.setdefault(name, data) == data, "Conflicting cheat catalog for " + key)
+    return games
+
+
 def stage(contents):
     metadata = json.loads((RUNTIME / "build.json").read_text())
     require(metadata["recipe"] == hashlib.sha256((HERE / "prepare.py").read_bytes()).hexdigest()
@@ -65,6 +85,26 @@ def stage(contents):
         shutil.copyfile(RUNTIME / name, contents / "Resources" / name)
     shutil.copytree(RUNTIME / "Licenses", contents / "Resources/Licenses")
     notices.apply(contents / "Resources/Licenses", check=False)
+    folder = contents / "Resources/Cheats"
+    folder.mkdir()
+    for name, data in cheat_catalog().items():
+        (folder / name).write_bytes(data)
+
+
+def audit_icon(contents, info):
+    require(info.get("CFBundleIconFile") == "Cartello.icns", "Wrong app icon reference")
+    icon = contents / "Resources/Cartello.icns"
+    require(icon.is_file() and not icon.is_symlink(), "Missing app icon")
+    with TemporaryDirectory() as temp:
+        frames = Path(temp) / "Cartello.iconset"
+        subprocess.run(["iconutil", "--convert", "iconset", icon, "-o", frames], check=True)
+        for size in (16, 32, 128, 256, 512):
+            for suffix in ("", "@2x"):
+                frame = frames / f"icon_{size}x{size}{suffix}.png"
+                require(frame.is_file(), f"Missing icon size {frame.name}")
+        master = HERE.parents[1] / "data/icon/cartello.png"
+        require((frames / "icon_512x512@2x.png").read_bytes() == master.read_bytes(),
+                "Stale Cartello app icon")
 
 
 def audit(contents, variant):
@@ -80,12 +120,23 @@ def audit(contents, variant):
         identifier += "." + variant
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == identifier, "Wrong app identifier")
+    audit_icon(contents, info)
+    folder = contents / "Resources/Cheats"
+    games = cheat_catalog()
+    require(folder.is_dir() and not folder.is_symlink() and
+            {p.name for p in folder.iterdir()} == games.keys(), "Wrong cheat database inventory")
+    for name, data in games.items():
+        path = folder / name
+        require(not path.is_symlink() and path.read_bytes() == data, "Invalid cheat data: " + name)
+    if variant == "user":
+        names.add(sparkle.FRAMEWORK.name)
+        sparkle.audit(contents, info)
     require(("CFBundleDocumentTypes" in info) == (variant == "user"), "Wrong file associations")
     record = json.loads((contents / "Resources/core.json").read_text())
     require(record["variant"] == variant, "Wrong core variant")
     require(not record["services"] or variant == "internal",
             "Developer services require the internal comparison build")
-    require({p.name for p in frameworks.iterdir()} == names, "Unexpected framework inventory")
+    require(not frameworks.is_symlink() and {p.name for p in frameworks.iterdir()} == names, "Unexpected framework inventory")
     # SDL itself embeds generic MoltenVK search paths. The per-driver cache
     # names identify the drivers actually compiled into our Rust allowlist.
     core = (frameworks / "libcartello.dylib").read_bytes()
@@ -120,7 +171,7 @@ def audit(contents, variant):
     for name, symbol in [("libvulkan.1.dylib", "_vkGetInstanceProcAddr"),
                          ("libvulkan_kosmickrisp.dylib", "_vk_icdGetInstanceProcAddr")]:
         require(symbol in read("nm", "-gU", frameworks / name).split(), f"{symbol} missing")
-    for path in [*(frameworks / n for n in names), contents / "MacOS/Cartello",
+    for path in [*frameworks.glob("*.dylib"), contents / "MacOS/Cartello",
                  contents / "MacOS/CartelloPlayer"]:
         require(not path.is_symlink() and "arm64" in read("lipo", "-archs", path).split(),
                 f"Unsafe or incompatible binary {path}")
@@ -138,11 +189,16 @@ def audit(contents, variant):
             require(rpath.startswith(("@executable_path/", "@loader_path/", "/usr/lib/swift")),
                     f"Unexpected rpath {rpath} in {path}")
         links = read("otool", "-arch", "arm64", "-L", path).splitlines()[1:]
+        if path.name == "Cartello" and variant == "user":
+            require(any("@rpath/Sparkle.framework/Versions/B/Sparkle " in line for line in links),
+                    "Missing Sparkle linkage")
         for line in links:
             dep = line.strip().split(" (compatibility")[0]
             if dep.startswith(("/System/Library/", "/usr/lib/", "@rpath/libswift")):
                 continue
             expected = {"@rpath/" + path.name}
+            if path.name == "Cartello" and variant == "user":
+                expected.add("@rpath/Sparkle.framework/Versions/B/Sparkle")
             if path.name == "CartelloPlayer":
                 expected.add("@rpath/libcartello.dylib")
             if path.name == "libvulkan_kosmickrisp.dylib":

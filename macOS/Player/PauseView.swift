@@ -108,8 +108,16 @@ private struct PauseCard: View {
       switch menu.page {
       case .main: mainPage
       case .settings: settingsPage
+      case .cheats, .variants: cheatsPage
       case .confirm(let action): confirmation(action)
       }
+    }
+  }
+
+  private var isCheatPage: Bool {
+    switch menu.page {
+    case .cheats, .variants: true
+    default: false
     }
   }
 
@@ -120,14 +128,17 @@ private struct PauseCard: View {
       : AnyLayout(HStackLayout(spacing: 12 * layout.scale))
     return arrangement {
       if layout.width >= 250 {
-        Image(systemName: menu.page == .settings ? "slider.horizontal.3" : "pause.fill")
-          .font(.system(size: 17 * textScale, weight: .bold))
-          .foregroundStyle(mint)
-          .frame(width: layout.rowHeight, height: layout.rowHeight)
-          .background(mint.opacity(0.12), in: .circle)
+        Image(
+          systemName: isCheatPage
+            ? "wand.and.stars" : menu.page == .settings ? "slider.horizontal.3" : "pause.fill"
+        )
+        .font(.system(size: 17 * textScale, weight: .bold))
+        .foregroundStyle(mint)
+        .frame(width: layout.rowHeight, height: layout.rowHeight)
+        .background(mint.opacity(0.12), in: .circle)
       }
       VStack(alignment: .leading, spacing: 2) {
-        Text(menu.page == .settings ? "Quick Settings" : "Paused")
+        Text(isCheatPage ? "Cheats" : menu.page == .settings ? "Quick Settings" : "Paused")
           .font(.system(size: 21 * textScale, weight: .semibold, design: .rounded))
           .fixedSize(horizontal: false, vertical: true)
         Text(menu.title)
@@ -165,9 +176,66 @@ private struct PauseCard: View {
     VStack(spacing: layout.rowGap) {
       action(.capture, "Take Screenshot", "camera")
       action(.settings, "Quick Settings", "slider.horizontal.3")
+      if menu.cheatLoader != nil {
+        action(.cheats, "Cheats", "wand.and.stars")
+      }
     }
     Divider()
     action(.exit, "Return to Library", "books.vertical")
+  }
+
+  @ViewBuilder private var cheatsPage: some View {
+    if let book = menu.book {
+      if case .variants(let i) = menu.page {
+        Text(book.entries[i].label).fontWeight(.semibold).fixedSize(
+          horizontal: false, vertical: true)
+      } else {
+        Text(
+          book.entries.isEmpty
+            ? "No matching codes. Add a custom cheat from the library."
+            : "\(book.count) enabled · Changes are saved for this game. Cheats may affect saves."
+        )
+        .font(.system(size: 12 * textScale)).foregroundStyle(.secondary).fixedSize(
+          horizontal: false, vertical: true)
+      }
+      VStack(spacing: layout.rowGap) {
+        if menu.pageCount > 1 {
+          stepper(.cheatPage, title: "Page", value: "\(menu.cheatPage+1) of \(menu.pageCount)")
+        }
+        if case .variants(let i) = menu.page {
+          let choice = book.option(book.entries[i])
+          let variants = menu.variants
+          ForEach(menu.visibleRows, id: \.self) { j in
+            let value = j == 0 ? nil : variants[j - 1]
+            action(.option(j), value ?? "Off", value == choice ? "checkmark.circle.fill" : "circle")
+          }
+        } else {
+          ForEach(menu.visibleRows, id: \.self) { i in
+            let entry = book.entries[i]
+            let enabled = book.enabled(entry)
+            if entry.options == nil {
+              action(
+                .cheat(i), entry.label, entry.needsButton ? "bolt.fill" : "wand.and.stars",
+                on: enabled)
+            } else {
+              action(
+                .cheat(i), entry.label + " · " + (book.option(entry) ?? "Off"),
+                enabled ? "checkmark.circle.fill" : "list.bullet")
+            }
+            if menu.focus == .cheat(i), !entry.instructions.isEmpty {
+              Text(entry.instructions).font(.system(size: 12 * textScale))
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+            }
+          }
+        }
+      }
+      if menu.page == .cheats {
+        if book.hasButton { action(.cheatButton, "Press GameShark Button", "bolt.fill") }
+        if book.count > 0 { action(.disableCheats, "Disable All", "switch.2") }
+      }
+    }
+    action(.back, "Back", "chevron.left")
   }
 
   @ViewBuilder private var settingsPage: some View {
@@ -257,7 +325,7 @@ private struct PauseCard: View {
                 width: 15 * layout.scale, height: 15 * layout.scale
               ).padding(2 * layout.scale)
             }
-        } else if item == .settings {
+        } else if item == .settings || item == .cheats {
           Image(systemName: "chevron.right").font(.caption.bold())
         }
       }
@@ -309,7 +377,7 @@ private struct PauseCard: View {
   }
 
   private func adjust(_ item: Item, next: Bool) -> some View {
-    let slot = item == .slot
+    let slot = item != .volume
     return Button {
       menu.focus = item
       menu.handle(next ? .right : .left)
@@ -323,7 +391,9 @@ private struct PauseCard: View {
     .buttonStyle(.plain)
     .focusable(false)
     .accessibilityLabel(
-      slot ? (next ? "Next slot" : "Previous slot") : (next ? "Raise volume" : "Lower volume"))
+      item == .cheatPage
+        ? (next ? "Next page" : "Previous page")
+        : slot ? (next ? "Next slot" : "Previous slot") : (next ? "Raise volume" : "Lower volume"))
   }
 }
 

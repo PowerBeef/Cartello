@@ -71,6 +71,7 @@ pub fn run_game(
     }
 
     cart::rom::init(device, rom_contents); // cart needs to come before rdram
+    ui::storage::init(&mut device.ui, &device.cart.rom)?;
 
     // rdram pointer is shared with parallel-rdp and retroachievements
     rdram::init(device)?;
@@ -124,11 +125,10 @@ pub fn run_game(
     cpu::init(device);
     vi::init(device);
 
-    ui::storage::init(&mut device.ui, &device.cart.rom);
     ui::storage::load_saves(device).inspect_err(|_| println!("CARTELLO_V1 ERROR save-read"))?;
     ui::storage::format_saves(device);
 
-    if !crate::hardcore_enabled() {
+    if !online && !crate::hardcore_enabled() {
         cheats::init(device, &ui::storage::get_game_crc(rom_contents));
     }
 
@@ -138,15 +138,28 @@ pub fn run_game(
             "CARTELLO_V1 AUDIO_EMPTY {}",
             device.ui.audio.starvation_count
         );
+        if let Some(stats) = &device.ui.audio.queue_stats {
+            println!(
+                "CARTELLO_V1 AUDIO_QUEUE {} {} {} {} {} {}",
+                stats.submissions,
+                stats.initial_empty,
+                stats.later_empty,
+                stats.overruns,
+                stats.total_us,
+                stats.peak_us
+            );
+        }
     }
 
     #[cfg(feature = "achievements")]
     retroachievements::unload_game(discord_watch_tx, discord_handle);
 
-    if !device.ui.video.graphics_failed {
-        ui::storage::write_saves(device);
-    }
-    if !device.ui.storage.writer.finish() {
+    let saved = if device.ui.video.graphics_failed {
+        device.ui.storage.writer.finish()
+    } else {
+        ui::storage::flush_saves(device)
+    };
+    if !saved {
         println!("CARTELLO_V1 SAVE failed");
     }
 
@@ -333,7 +346,7 @@ fn bounded_inputs_reject_bad_lengths_and_accept_mixed_case() {
     assert!(!rom_member(std::path::Path::new("file.z64.bak")));
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde_derive::Deserialize)]
 pub struct Device {
     #[cfg(feature = "netplay")]
     #[serde(skip)]

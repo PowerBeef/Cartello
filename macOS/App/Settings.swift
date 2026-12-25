@@ -7,7 +7,8 @@ struct Preferences: View {
   #if CARTELLO_INTERNAL
     static let idealSize = CGSize(width: 530, height: 876)
   #else
-    static let idealSize = CGSize(width: 506, height: 764)
+    @Environment(SoftwareUpdates.self) private var updates
+    static let idealSize = CGSize(width: 506, height: 896)
   #endif
 
   var body: some View {
@@ -76,6 +77,36 @@ struct Preferences: View {
         )
         .fixedSize(horizontal: false, vertical: true)
       }
+      #if !CARTELLO_INTERNAL
+        if updates.enabled {
+          Section {
+            AdaptiveField("Cartello \(UpdatePolicy.displayVersion(updates.version))") {
+              Button(
+                updates.available == nil
+                  ? "Check Now" : updates.trusted ? "Review Update…" : "View Release"
+              ) {
+                if updates.available == nil {
+                  updates.check(in: library)
+                } else {
+                  updates.review(in: library)
+                }
+              }.disabled(!library.canUpdate || updates.checking)
+            }
+            Toggle("Automatically check for updates", isOn: Bindable(updates).automatic)
+          } header: {
+            Text("Software Update")
+          } footer: {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(
+                library.canUpdate
+                  ? updates.status : "Updates are available when the library is idle.")
+              if !updates.trusted {
+                Text("Local build. Install an official release to update in Cartello.")
+              }
+            }.fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      #endif
       Button("Restore Gameplay and Display Defaults") {
         library.settings.resetGameplayAndDisplay()
         #if CARTELLO_INTERNAL

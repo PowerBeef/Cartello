@@ -131,6 +131,24 @@ fn main() {
     let trial = profile && std::env::var("CARTELLO_TRIAL_UNORM").as_deref() == Ok("1");
     for unit in ["rdp_device.cpp", "rdp_renderer.cpp", "video_interface.cpp"] {
         let mut source = std::fs::read_to_string(rdp.join(unit)).unwrap();
+        if unit == "rdp_renderer.cpp" {
+            // Hook only the staged copy. Review specialization keys if the
+            // embedded bank or its renderer changes.
+            let bank = "#include \"shaders/slangmosh.hpp\"";
+            let bind = "shader_bank = bank;";
+            assert_eq!(source.matches(bank).count(), 1);
+            assert_eq!(source.matches(bind).count(), 1);
+            source = source
+                .replace(bank, &format!("{bank}\n#include \"apple_pipelines.hpp\""))
+                .replace(
+                    bind,
+                    &format!(
+                        "{bind}
+    if (bank && pipeline_worker && caps.upscaling)
+        ApplePipelines::prepare(*device, *bank, caps, uint32_t(rdram_size), is_host_coherent, *pipeline_worker);"
+                    ),
+                );
+        }
         if trial && unit == "video_interface.cpp" {
             // Cartello samples the UNORM view. Measure the cost of producing
             // unused mutable views without touching the pinned renderer.

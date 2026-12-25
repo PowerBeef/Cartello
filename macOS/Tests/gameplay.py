@@ -1,6 +1,7 @@
 """Reproducible single-player test input for a local profiling build."""
 from pathlib import Path
 import argparse
+import csv
 import json
 import statistics
 import struct
@@ -121,6 +122,36 @@ def snapshot(args, game, base):
     return state.name, state.read_bytes()
 
 
+def audio_events(path, row):
+    """Explain every empty observation without filtering starts or skipped fields."""
+    events = []
+    previous = None
+    count = 0
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != ['field', 'time_us', 'hz', 'in_frames', 'queued_frames',
+                                  'available_bytes', 'pad_frames', 'output_period_us']:
+            raise ValueError('Unexpected audio trace header')
+        for count, data in enumerate(reader, 1):
+            item = {key: int(value) for key, value in data.items()}
+            if (min(item.values()) < 0 or not item['hz'] or not item['in_frames']
+                    or previous and (item['field'] < previous['field'] or item['time_us'] < previous['time_us'])):
+                raise ValueError('Invalid audio trace observation')
+            if not item['available_bytes']:
+                events.append(dict(field=item['field'], submission=count,
+                                   fields_without_submission=None if previous is None else
+                                   max(0, item['field'] - previous['field'] - 1),
+                                   interval_us=None if previous is None else item['time_us'] - previous['time_us'],
+                                   output_period_us=item['output_period_us'],
+                                   padding_us=round(item['pad_frames'] * 1_000_000 / item['hz'])))
+            previous = item
+    stats = row['audio_queue']
+    if (not stats or count != stats['submissions'] or len(events) != row['audio_empty']
+            or len(events) != stats['initial_empty'] + stats['later_empty']):
+        raise ValueError('Audio trace and player counters disagree')
+    return events
+
+
 def experiment(args):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -136,6 +167,8 @@ def experiment(args):
                 for kind in args.variants[::1 if cycle % 2 == 0 else -1]:
                     driver, flags = VARIANTS[kind]
                     extra = dict(flags, CARTELLO_PROFILE_STRIDE=str(args.sample_every))
+                    if args.audio_trace:
+                        extra["CARTELLO_TEST_AUDIO_TRACE"] = "1"
                     if args.trace:
                         extra["CARTELLO_PROFILE_TRACE"] = "1"
                     root = base/f'{kind}-{cycle}'
@@ -165,6 +198,10 @@ def experiment(args):
                     if row['gpu'].split()[2] != expected_path:
                         raise RuntimeError(f"Expected {expected_path}, got {row['gpu']}")
                     row.update(scene=args.scene, variant=kind, run=cycle+1, checkpoint=args.checkpoint)
+                    if args.audio_trace:
+                        row['diagnostic'] = True
+                        row['audio_events'] = audio_events(root / 'audio-queue.csv', row)
+                        print('Empty queue observations:', len(row['audio_events']), flush=True)
                     row.update(summarize(row))
                     print(json.dumps(row), file=output, flush=True)
                     if args.check:
@@ -191,11 +228,15 @@ if __name__ == '__main__':
     parser.add_argument('--scale', type=int, choices=(1, 2, 4, 8), default=2)
     parser.add_argument('--fast', action='store_true')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--audio-trace', action='store_true',
+                        help='Include submission intervals and missing fields for each empty audio queue')
     parser.add_argument('--trace', action='store_true', help='Trace slow Vulkan calls in the profile build')
     parser.add_argument('--reuse-cache', action='store_true', help='Reuse the per-variant pipeline cache across cycles')
     parser.add_argument('--sample-every', type=int, default=120)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if args.audio_trace and (args.fast or args.check):
+        parser.error("Use --audio-trace with paced playback and no image readback")
     if len(set(args.variants)) != len(args.variants):
         parser.error("Use --repeat for multiple runs of the same variant")
     if args.scene != 'none' and not args.game:

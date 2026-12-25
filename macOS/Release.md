@@ -1,5 +1,7 @@
 # First public release
 
+Cartello **1.0** is the planned first release. Use `1.0.0` in Cargo, the app bundle and the update feed. Keep the release notes marked as a draft during development. When the release is approved for preparation, review the notes, remove the draft label and use the matching `v1.0.0` tag on the reviewed commit.
+
 The public app targets Apple silicon and macOS 27 or later. Keep the only public renderer, KosmicKrisp, in the ZIP. A release draft remains private until a maintainer approves the actual downloaded bytes. A green branch build alone does not qualify a release.
 
 ## Install and recover
@@ -10,6 +12,24 @@ The public app targets Apple silicon and macOS 27 or later. Keep the only public
 4. On the first sandboxed launch, use **File → Import Previous Data** for an older support folder. Add your games folder again to authorize it. If only one game has moved, right-click its entry and choose **Locate Game**. Reopen an existing save, create a state in a spare slot and relaunch before retiring the old folder.
 5. If a save fails, keep the game open. Free space or restore write permission and choose **Game → Retry Failed Saves**. The player retries pending files on orderly shutdown. Closing it while a write is still failing discards that unsaved progress. A previous file remains intact if replacement failed. Force Stop can lose pending changes.
 6. To roll back, quit Cartello, keep a copy of the current data and reinstall the previous trusted version. Restore a matching backup to a separate, empty folder with the app closed. Never overwrite the only copy. Library access may require selecting the original folder again.
+
+## Set up update signing on the release Mac
+
+Use the same protected release Mac for Apple signing, notarization and update signing. These credentials have distinct jobs.
+
+1. Install the **Developer ID Application** certificate with its private key in the release user’s Keychain. Confirm it with `security find-identity -v -p codesigning`. Configure a [notarytool Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for this Apple team.
+2. On that Mac, run `python3 -B macOS/Dependencies/sparkle.py setup` once. The [pinned Sparkle tools](Dependencies/sparkle.py) create or retrieve the dedicated `io.github.powerbeef.cartello.updates` identity in the login Keychain. Approve the Keychain request on the release Mac. Only copy the printed **public** key value.
+3. Set `CARTELLO_SPARKLE_PUBLIC_KEY` in the protected GitHub **release** environment as a variable. For local qualification export the same public value in your shell. The release build embeds it as `SUPublicEDKey`. Before distribution the tool compares that value with the release Mac’s Keychain identity. Missing or mismatched keys stop distribution.
+4. Keep encrypted backups of both private keys under the release owner’s control. Keep credentials out of Git, runner logs, source archives and chat. With strict signed feeds and pre-extraction verification, losing the Sparkle key can require users to reinstall manually. Review [Sparkle’s key guidance](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures) before a signing change.
+
+The public library embeds the arm64 Sparkle framework with its installer XPC service. Outgoing networking already exists for covers. Only the library receives the two [sandbox installer lookups](https://sparkle-project.org/documentation/sandboxing/) for its own bundle ID. The game player keeps its existing inherited entitlements. Internal and profiling apps ship without Sparkle.
+
+## Publish an update
+
+- For updates after 1.0, increase the stable three-part version and the numeric build. Edit [the plain-text update notes](UpdateNotes.txt) before tagging. The client rejects a lower or equal marketing version, even when the build number increases.
+- Run the qualification and distribution steps below. The workflow signs nested executables from the inside out, submits the ZIP for Apple notarization, staples the accepted ticket and re-creates the archive. It signs those **final ZIP bytes** and the bundle-specific `appcast.xml` with Sparkle. Release notes are embedded in the signed feed.
+- In the GitHub draft, verify the Mac ZIP, source ZIP, `appcast.xml` and all three matching SHA-256 files. Test the old signed release on a separate Mac before general rollout. Keep the draft private until approval. Publishing a stable release as **Latest** exposes its [update feed](https://github.com/PowerBeef/Cartello/releases/latest/download/appcast.xml). Keep the versioned ZIP name and bytes unchanged. The first release establishes trust for subsequent upgrades.
+- If a release needs to be withdrawn, redirect **Latest** to the previous known-good stable release and ship a corrected higher version. Never edit an already signed feed or ZIP in place. A version downgrade requires a manual reinstall with a verified backup.
 
 ## Prepare a candidate
 
@@ -35,7 +55,7 @@ python3 -B macOS/Dependencies/release.py distribute --tag "$TAG" --build "$BUILD
 
 The tool compares the tag, build, source and qualification evidence, signs nested libraries, records the new core fingerprint, signs the player and parent with separate entitlements, requires acceptance, retrieves the notary log and staples the app. It rebuilds the ZIP, verifies the extracted signature, ticket and Gatekeeper assessment and checks the final digest. A failed signing attempt requires a fresh qualification before redistributing changed bytes.
 
-**GitHub automation.** Restrict `v*` tags and protect the `release` environment with required reviewers. Keep the private runner disconnected until this is configured. Route the [tag job](../.github/workflows/build.yml) with the repository variable `MACOS_RELEASE_RUNNER`. Set `CARTELLO_PREVIOUS_APP` and `CARTELLO_NOTARY_PROFILE` as release environment variables and `APPLE_DEVELOPER_ID` as the identity selector secret. The signing key and notary profile stay in the runner’s Keychain. The workflow calculates the build number from the run number and attempt. An isolated Ubuntu job verifies both checksums before creating a draft. No workflow publishes a final release. Follow [GitHub’s guidance on trusted runners](https://docs.github.com/en/actions/reference/security/secure-use).
+**GitHub automation.** Restrict `v*` tags and protect the `release` environment with required reviewers. Keep the private runner disconnected until this is configured. Route the [tag job](../.github/workflows/build.yml) with the repository variable `MACOS_RELEASE_RUNNER`. Set `CARTELLO_PREVIOUS_APP`, `CARTELLO_SPARKLE_PUBLIC_KEY` and `CARTELLO_NOTARY_PROFILE` as release environment variables and `APPLE_DEVELOPER_ID` as the identity selector secret. The signing key and notary profile stay in the runner’s Keychain. The workflow calculates the build number from the run number and attempt. An isolated Ubuntu job verifies all three checksums before creating a draft. No workflow publishes a final release. Follow [GitHub’s guidance on trusted runners](https://docs.github.com/en/actions/reference/security/secure-use).
 
 Distribution saves the private qualification JSON, both notary files, the archive JSON and three matching dSYMs under `~/Library/Developer/Cartello Releases/<tag>/<build>/`. Retain test logs with them. A reused record directory blocks distribution. Use a fresh build number for retries. Match a crash report’s binary UUID against `target/Symbols/<UUID>.dSYM` using `xcrun dwarfdump --uuid`. Before sharing diagnostics, strip game names, local paths, device IDs and accounts. Use [issues](https://github.com/PowerBeef/Cartello/issues/new/choose) for reproducible problems and privacy questions. Never attach game files, private save files or an unredacted report.
 
@@ -45,9 +65,10 @@ For every row record the tag, build, macOS version, Mac model, result and steps.
 
 | Area | Required evidence |
 | --- | --- |
-| Download | Recheck both SHA-256 files against the downloaded draft. On a second Mac, verify the quarantined app with the commands below. Launch from Applications online and offline. |
+| Download | Recheck the three SHA-256 files against the downloaded draft. On a second Mac, verify the quarantined app with the commands below. Launch from Applications online and offline. |
+| Software Update | Run `python3 -B macOS/Tests/updates.py` for signed discovery, a current version, an altered feed and a wrong-app feed. Check reminders, skip, cancellation, download, install and relaunch on a test Mac with a prior signed build. Verify no interruption during play and no replacement of portable saves. |
 | Access and upgrades | Fresh account, previous Cartello and Gopher64 Metal data, broken permissions, disconnected and reconnected external disk, renamed games, folder imports, ZIP and 7Z, manual cover, favorites and profiles. Confirm no cover request before opt-in. |
-| Saves | Pending writes on pause and exit, rewind, fast save/load, all slots, EEPROM, SRAM, FlashRAM, Controller Paks and 4 MiB and 8 MiB interchange. Keep the opaque achievement payload byte-for-byte. Test low space and a read-only destination with disposable files. |
+| Saves | Run [save reliability](Tests/save_reliability.py) and [cross-version saves](Tests/save_compatibility.py). Check pending writes on pause and exit, rewind, fast save/load, all slots, EEPROM, SRAM, FlashRAM, Controller Paks and 4 MiB and 8 MiB interchange. Keep the opaque achievement payload byte-for-byte. Test a read-only destination. Use the [disposable disk image](Tests/volume_loss.py) for low space and disconnection during play. Record physical media tests separately. |
 | Hardware | Early and recent Apple silicon, minimum and current macOS 27 updates, low memory, sleep/wake, unplugging an external display, fullscreen and audio device changes. |
 | Controllers | Physical NSO N64, Xbox, PlayStation, Switch and 8BitDo devices where available. Check C and Z, rumble, reconnect, focus loss, duplicate pads, four ports, keyboard reservation and profile changes. Record devices individually. |
 | Gameplay | Compare local, identical input replays for the Ocarina opening, Indiana Jones pauses, Quake II, StarCraft 64, World Driver Championship, PAL and Expansion Pak. Record stalls, audio starvation, CPU time and peak memory separately from image checks. Run the manual native workflow with endurance enabled for the sustained synthetic test. Never upload private replays. |

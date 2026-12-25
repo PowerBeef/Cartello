@@ -56,7 +56,8 @@ jobs:
           sdk=$(xcrun --sdk macosx --show-sdk-version)
           echo "Mac SDK $sdk on $(sw_vers -productVersion)" >> "$GITHUB_STEP_SUMMARY"
           if [[ ${sdk%%.*} -ge 27 ]]; then
-            xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck macOS/Shared/*.swift macOS/App/*.swift
+            python3 -B macOS/Dependencies/sparkle.py prepare "$RUNNER_TEMP/cartello-sparkle"
+            xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck -F "$RUNNER_TEMP/cartello-sparkle" macOS/Shared/*.swift macOS/App/*.swift
             xcrun swiftc -swift-version 6 -target arm64-apple-macos27.0 -typecheck -import-objc-header macOS/Player/Core.h macOS/Shared/*.swift macOS/Player/*.swift
             if [[ $(sw_vers -productVersion | cut -d. -f1) -ge 27 ]]; then
               ./macOS/build.sh test
@@ -98,6 +99,7 @@ jobs:
           persist-credentials: false
       - name: Verify the tagged source, native builds, sandbox, saves and public archive
         env:
+          CARTELLO_SPARKLE_PUBLIC_KEY: ${{ vars.CARTELLO_SPARKLE_PUBLIC_KEY }}
           PREVIOUS_APP: ${{ vars.CARTELLO_PREVIOUS_APP }}
         run: |
           python3 -B macOS/Dependencies/release.py qualify --tag "$GITHUB_REF_NAME" \
@@ -117,6 +119,8 @@ jobs:
             target/Cartello-macOS-arm64.zip.sha256
             target/Cartello-source.zip
             target/Cartello-source.zip.sha256
+            target/appcast.xml
+            target/appcast.xml.sha256
           if-no-files-found: error
 
   draft:
@@ -136,7 +140,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check Cartello-macOS-arm64.zip.sha256 Cartello-source.zip.sha256
+          sha256sum --check Cartello-macOS-arm64.zip.sha256 Cartello-source.zip.sha256 appcast.xml.sha256
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Cartello $GITHUB_REF_NAME" --generate-notes \
-            Cartello-macOS-arm64.zip Cartello-macOS-arm64.zip.sha256 Cartello-source.zip Cartello-source.zip.sha256
+            Cartello-macOS-arm64.zip Cartello-macOS-arm64.zip.sha256 Cartello-source.zip Cartello-source.zip.sha256 appcast.xml appcast.xml.sha256

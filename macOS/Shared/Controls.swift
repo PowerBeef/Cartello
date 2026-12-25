@@ -9,6 +9,8 @@ enum GameCommand: UInt8 {
   case retrySaves = 8  // Handled by the Rust bridge before SDL.
   case capture = 9  // Handled locally by the player.
   case previousSlot, nextSlot, volumeDown, volumeUp
+  case reloadCheats = 14  // Re-read this game's selections only at a pause boundary.
+  case cheatButton = 15
 }
 
 struct PlaySettings: Codable, Equatable {
