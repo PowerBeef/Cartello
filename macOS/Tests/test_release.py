@@ -69,7 +69,7 @@ class ReleaseTests(unittest.TestCase):
             grants = (ROOT / f"data/macos/entitlements_{kind}.plist").read_bytes()
             with patch.object(release.subprocess, "check_output", return_value=grants) as display:
                 release.verify_entitlements(app, kind)
-                display.assert_called_once_with("codesign", "-d", "--entitlements", "-", "--xml", app)
+                display.assert_called_once_with(["codesign", "-d", "--entitlements", "-", "--xml", app])
                 extra = plistlib.loads(grants)
                 extra["com.apple.security.get-task-allow"] = True
                 display.return_value = plistlib.dumps(extra)
