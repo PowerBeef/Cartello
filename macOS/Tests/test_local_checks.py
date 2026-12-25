@@ -19,6 +19,19 @@ class LocalChecksTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
 
+    def test_local_toolchain_review_never_changes_the_pin(self):
+        pin = self.folder / "rust-toolchain.toml"
+        pin.write_text('[toolchain]\nchannel = "1.2.3"\n')
+        before = pin.read_bytes()
+        with (patch.object(checks, "ROOT", self.folder), patch.object(checks, "read") as read,
+              patch("builtins.print") as log):
+            for version, expected in [("1.2.3", 1), ("1.10.0", 2)]:
+                read.return_value = f'[pkg.rust]\nversion = "{version} (mock)"\n'
+                log.reset_mock()
+                checks.toolchain()
+                self.assertEqual(log.call_count, expected)
+                self.assertEqual(pin.read_bytes(), before)
+
     def test_private_defaults_and_explicit_profile_override(self):
         config = self.folder / "config.json"
         config.write_text(json.dumps({"SIGN_IDENTITY": "stored", "CARTELLO_ASC_PROFILE": "test"}))

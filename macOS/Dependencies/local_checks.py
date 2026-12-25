@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 from tempfile import TemporaryDirectory, mkdtemp
 
 import sparkle
@@ -35,6 +36,17 @@ def python(*args):
 def portable():
     run("cargo", "fmt", "--all", "--", "--check")
     python("-m", "unittest", "discover", "-s", "macOS/Tests")
+
+
+def toolchain():
+    """Compare the reviewed pin with Rust's stable channel without changing the checkout."""
+    pin = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    manifest = read("curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL", "--retry", "2",
+                    "--max-time", "45", "https://static.rust-lang.org/dist/channel-rust-stable.toml")
+    stable = tomllib.loads(manifest)["pkg"]["rust"]["version"].split()[0]
+    print("Pinned Rust", pin, "· stable", stable)
+    if tuple(map(int, stable.split("."))) > tuple(map(int, pin.split("."))):
+        print("A newer stable toolchain is available for separate review. The pin is unchanged.")
 
 
 def audit_tool():

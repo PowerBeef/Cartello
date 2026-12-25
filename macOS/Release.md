@@ -15,7 +15,7 @@ The public app targets Apple silicon and macOS 27 or later. Keep the only public
 
 ## Local checks
 
-Run the [release tool](Dependencies/release.py) from the checkout root. Cartello runs its checks on demand. A push, pull request or tag starts no GitHub Actions jobs. There is no hosted daily audit or automatic issue creation. Check dependencies between releases with `audit`.
+Run the [release tool](Dependencies/release.py) from the checkout root. Cartello runs its checks on demand. The repository defines no hosted build, tag or scheduled workflows. There is no hosted daily audit or automatic issue creation. Check dependencies between releases with `audit`.
 
 ```sh
 python3 -B macOS/Dependencies/release.py all
@@ -25,6 +25,7 @@ python3 -B macOS/Dependencies/release.py all
 | --- | --- |
 | `portable` | Rust formatting and the Python test suite. |
 | `build` | Apple silicon core, public dependency tree, Swift syntax and types, both Clippy configurations, public Rust and Swift tests. |
+| `toolchain` | Compare the Rust pin with the official stable manifest on demand. This replaces weekly version PRs. Review upgrades separately. |
 | `audit` | Both Cargo lockfiles against one fresh [RustSec database](https://github.com/RustSec/advisory-db). Requires network access. |
 | `native` | Portable tests, lane arithmetic, SPIR-V, both full and Swift-only builds, public archive, updater, sandbox, saves and synthetic graphics. Add `--no-graphics` to skip desktop tests. |
 | `endurance` | Optional long pacing tests on the internal build following `native`. Runs separately from `all`. |

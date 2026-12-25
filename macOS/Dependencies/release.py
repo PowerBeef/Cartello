@@ -339,6 +339,7 @@ def main():
     for action, description in {
         "portable": "Rust formatting and portable Python tests",
         "build": "Check the public dependency tree, Swift, Clippy and public unit tests",
+        "toolchain": "Compare the Rust pin with the stable channel without changing it",
         "audit": "Refresh RustSec and check both lockfiles",
         "native": "Build both variants, check the public archive and run synthetic graphics tests",
         "all": "Run portable, audit, build and native checks locally",
@@ -363,6 +364,8 @@ def main():
         load_settings()
     if op == "doctor":
         doctor()
+    elif op == "toolchain":
+        checks.toolchain()
     elif op == "check":
         print(json.dumps(verify_build(), indent=2))
     elif op == "qualify":
