@@ -201,6 +201,6 @@ Use a new trusted Codex session rooted at Cartello after setup. The [project con
 | Bencher | Hosted history is disabled by default. Only project, benchmark, testbed and performance queries are configured. No submission tools or account tokens are included. |
 | CodSpeed | The local adapter runs without uploading results. The connected plugin can query already available hosted results. No CI upload is configured. |
 
-Use the existing Apple graphics skills for targeted captures, Axiom for SwiftUI and concurrency, Sosumi and Context7 for documentation, and GitHub for trusted workflow checks. Keep private game data, saves, account material, traces, symbols and raw logs out of reports and CI.
+Use the existing Apple graphics skills for targeted captures, Axiom for SwiftUI and concurrency, Sosumi and Context7 for documentation, and the [local release tool](Release.md#local-checks) for build, audit and graphics checks. Keep private game data, saves, account material, traces, symbols and raw logs out of reports and CI.
 
 The four project skills are [accuracy](../.agents/skills/cartello-accuracy/SKILL.md), [profiling](../.agents/skills/cartello-profile/SKILL.md), [comparison](../.agents/skills/cartello-compare/SKILL.md) and [compatibility](../.agents/skills/cartello-compatibility/SKILL.md). The manual native workflow runs negative parser fixtures and scalar vector checks before the existing Mac build and graphics checks.

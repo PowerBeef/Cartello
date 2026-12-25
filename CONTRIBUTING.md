@@ -45,7 +45,7 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Mac dependency preparation and bundle checks | [macOS/Dependencies](macOS/Dependencies) |
 | Optional services | [Feature declarations](Cargo.toml) and [internal setup](macOS/README.md#optional-developer-services) |
 | Save compatibility | [Persistent data](src/ui/storage.rs) and [cross-version check](macOS/Tests/save_compatibility.py) |
-| Software updates | [Checks and prompts](macOS/App/SoftwareUpdates.swift) · [Version policy](macOS/App/UpdatePolicy.swift) · [Feed signing](macOS/Dependencies/sparkle.py) · [Release setup](macOS/Release.md#set-up-update-signing-on-the-release-mac) |
+| Software updates | [Checks and prompts](macOS/App/SoftwareUpdates.swift) · [Version policy](macOS/App/UpdatePolicy.swift) · [Feed signing](macOS/Dependencies/sparkle.py) · [Release setup](macOS/Release.md#release-mac-setup) |
 | Project logo and Mac app icon | [Source artwork](data/icon/artwork.jpg) · [Icon generator](data/icon/generate.swift) |
 
 To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root. Keep the README logo and Mac icon PNGs together with the source artwork. Both full and Swift-only builds regenerate all ten icon sizes. The package audit checks the app’s icon reference, the complete size set and the 1024-pixel image against the Mac icon PNG.
@@ -60,7 +60,7 @@ To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) wit
 | Native bridge or shared graphics code | Build the public and internal apps. Check the settings keys, driver IDs and player messages on both sides of the bridge. See [verification](macOS/README.md#verify) for separate runtime checks. |
 | Packaging | Build the public app and follow [the archive instructions](macOS/README.md#package-the-public-app). Check the extracted bundle and the recorded SHA-256. |
 
-The [portable checks](.github/workflows/lint.yml) run Rust formatting and the Python test suite on Linux. The [build workflow](.github/workflows/build.yml) shares one Apple silicon runner across the core build, Swift parsing and both Clippy configurations. Its summary records the SDK and whether the native macOS 27 checks ran. Only the verified Mac archive goes into draft releases. Native Mac qualification is a [separate manual workflow](.github/workflows/native-macos.yml) for a trusted Apple silicon runner. Its graphics steps use synthetic fixtures and require an active desktop session. Performance comparisons and long gameplay sessions are optional, separate tasks.
+Run `python3 -B macOS/Dependencies/release.py portable` before sharing a change. Use `build` to check the core, dependency tree, Swift and Clippy. Use `all` on an Apple silicon Mac with an active desktop to include both RustSec audits, both native variants, sandbox tests and synthetic rendering. The [local checks](macOS/Release.md#local-checks) run on demand. No hosted job runs when you open a pull request. Keep game replays and long timing runs separate.
 
 ## Retired frontend resources
 

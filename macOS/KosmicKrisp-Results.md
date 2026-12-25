@@ -45,7 +45,7 @@ python3 -B macOS/Tests/graphics.py --timing --warmup 60 --fields 180 --iteration
 python3 -B macOS/Tests/timing.py target/shared.jsonl target/cold.jsonl
 ```
 
-The [manual Mac workflow](../.github/workflows/native-macos.yml) includes an optional endurance pass. With both graphical tests and endurance enabled, it runs 1,800 warm-up and 7,200 measured fields per launch, then 108,000 fields on each driver. The workflow uses only the synthetic cartridge. It has not been run on a CI host.
+The [local endurance command](Release.md#local-checks) runs 1,800 warm-up and 7,200 measured fields per launch, followed by 108,000 fields on each driver. It uses the synthetic cartridge and stores results locally.
 
 ## Implementation by plan step
 
@@ -56,7 +56,7 @@ The [manual Mac workflow](../.github/workflows/native-macos.yml) includes an opt
 | 7 | Aligned RDRAM with stable live addresses, compatible serialized bytes, separate bounded caches and verified state transfers. KosmicKrisp defaults to copy. Import remains a test option. | Older user-created states, battery saves, extended rewind and conflict-heavy workloads. |
 | 8–10 | SwiftUI next-launch picker, diagnostics, one explicit retry after verified startup failure, Stop and timeout handling, invalid installation tests and simulated GPU error paths. | Manual VoiceOver, sleep, display migration, timeout and physical controller testing. |
 | 11–12 | Local game sweep, synthetic fixtures, deterministic image hashes, validation and an alternating timing harness. | Dedicated triangle, depth, texture and blending oracles, longer gameplay, 120-second pacing windows, 30-minute endurance and multi-Mac comparisons. |
-| 13–14 | Local ad hoc archives, extracted-bundle verification, manifests and checksums, manual native CI workflow, rollback and update procedure. | CI execution on a trusted runner, signing identity, hardened distribution, notarization, Gatekeeper and clean-install tests. |
+| 13–14 | Local ad hoc archives, extracted-bundle verification, manifests and checksums, manual native qualification, rollback and update procedure. | At the time of this pilot, signing, hardened distribution, notarization, Gatekeeper and clean-install tests remained open. See the [current release process](Release.md). |
 
 The recovery test used a disposable app copy with a second invalid ICD manifest. A test assertion originally assumed there had been no previous play of its fixture. The corrected test compares the play timestamp before and after the rejected launch, then verifies a fresh successful MoltenVK session. Assertion failures now exit with a console diagnostic. Five simulated startup faults and a post-present fault all returned the expected classifications and left existing test data and caches untouched.
 

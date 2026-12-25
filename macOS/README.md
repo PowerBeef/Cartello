@@ -214,7 +214,7 @@ Use a [recursive checkout](../README.md#build-on-mac). Run all commands from the
 | LLVM 23.1.x | `/opt/homebrew/opt/llvm/bin/llvm-config --version` |
 | CMake, Ninja and pkg-config | `cmake --version`, `ninja --version` and `pkg-config --version` |
 
-With Xcode and Rust installed, the [release workflow](../.github/workflows/build.yml) uses Homebrew for the remaining build tools. If you already have them, skip installation. Verify that the LLVM version matches the lock before compiling Mesa.
+With Xcode and Rust installed, use Homebrew for any missing build tools. Verify that the LLVM version matches the lock before compiling Mesa.
 
 ```sh
 brew install cmake ninja pkgconf python@3.14 llvm
@@ -380,7 +380,7 @@ python3 -B macOS/Dependencies/archive.py
 
 The packager checks the public app, creates the ZIP, extracts it at another path and verifies its signature and dependencies. It writes `target/Cartello-macOS-arm64.zip` and `target/Cartello-macOS-arm64.json` with the archive SHA-256 and build details. A matching `.zip.sha256` file can be checked with `shasum -a 256 -c` from the target directory. The public and profiling builds retain matching dSYMs outside the app. Only the public variant can be packaged. Local builds are ad hoc signed and do not go through notarization.
 
-The [tag release workflow](../.github/workflows/build.yml) runs hosted checks by default. Automated Developer ID signing and notarization are opt-in. They require a dedicated `MACOS_RELEASE_RUNNER` and the protected release environment described in the [release checklist](Release.md). The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
+Run the [local checks](Release.md#local-checks) on an Apple silicon Mac. The release Mac checks both Cargo lockfiles, qualifies the tagged source, signs the public app and submits it to Apple. A separate command creates and verifies a GitHub draft. Builds, tests, commits and tags never publish a release.
 
 ## Profile gameplay locally
 
