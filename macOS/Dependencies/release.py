@@ -129,6 +129,31 @@ def qualify(previous, tag, build):
     EVIDENCE.write_text(json.dumps(evidence, indent=2) + "\n")
 
 
+def notarize(private, profile, asc_profile):
+    """Submit the signed archive using one explicit local credential provider."""
+    if asc_profile:
+        client = ["asc", "--profile", asc_profile, "notarization"]
+        args = [*client, "submit", "--file", ZIP, "--wait", "--output", "json"]
+    else:
+        args = ["xcrun", "notarytool", "submit", ZIP, "--wait", "--keychain-profile", profile,
+                "--output-format", "json"]
+    result = output(*args)
+    (private / "notarization.json").write_text(result + "\n")
+    receipt = json.loads(result)
+    log = private / "notary-log.json"
+    if asc_profile:
+        submission = receipt["data"]
+        status = submission["attributes"]["status"]
+        command(*client, "log", "--id", submission["id"], "--fetch", "--path", log)
+    else:
+        status = receipt["status"]
+        command("xcrun", "notarytool", "log", receipt["id"], "--keychain-profile", profile, log)
+    require(status == "Accepted", "Notarization failed. Review the private notary log.")
+    record = json.loads(log.read_text())
+    require(record["status"] == "Accepted" and record["sha256"].lower() == fingerprint(ZIP),
+            "Apple's notarization log does not match the submitted archive")
+
+
 def distribute(tag, build):
     check_tag(tag, build)
     evidence = verify_build(build)
@@ -136,7 +161,9 @@ def distribute(tag, build):
     require(evidence == json.loads(EVIDENCE.read_text()), "Qualify this exact candidate first")
     identity = os.environ.get("SIGN_IDENTITY")
     profile = os.environ.get("CARTELLO_NOTARY_PROFILE")
-    require(identity and identity != "-" and profile, "Set SIGN_IDENTITY and CARTELLO_NOTARY_PROFILE")
+    asc_profile = os.environ.get("CARTELLO_ASC_PROFILE")
+    require(identity and identity != "-", "Set SIGN_IDENTITY to a Developer ID Application identity")
+    require(bool(profile) != bool(asc_profile), "Set exactly one of CARTELLO_NOTARY_PROFILE and CARTELLO_ASC_PROFILE")
     base = ["codesign", "--force", "--timestamp", "--options", "runtime", "-s", identity]
     info = plistlib.loads((CONTENTS / "Info.plist").read_bytes())
     with TemporaryDirectory() as temp:
@@ -163,13 +190,7 @@ def distribute(tag, build):
         bundle = uuid + ".dSYM"
         shutil.copytree(TARGET / "Symbols" / bundle, private / bundle)
     archive()
-    result = output("xcrun", "notarytool", "submit", ZIP, "--wait", "--keychain-profile", profile,
-                    "--output-format", "json")
-    (private / "notarization.json").write_text(result + "\n")
-    submission = json.loads(result)
-    command("xcrun", "notarytool", "log", submission["id"], "--keychain-profile", profile,
-            private / "notary-log.json")
-    require(submission["status"] == "Accepted", "Notarization failed. Review the private notary log.")
+    notarize(private, profile, asc_profile)
     command("xcrun", "stapler", "staple", APP)
     archive()
     with TemporaryDirectory(dir=TARGET) as temp:

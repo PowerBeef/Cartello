@@ -25,9 +25,11 @@
 
 Drag a folder into Cartello to browse your games, mark favorites and jump back into recently played titles. The library stays open while you play in a separate window. Use the keyboard or connect up to four controllers.
 
-## Build on Mac
+## Install Cartello
 
-Cartello **1.0** is in development. You can build and try it locally ahead of the first public release.
+[Download Cartello for Apple silicon](https://github.com/PowerBeef/Cartello/releases/latest) and choose `Cartello-macOS-arm64.zip`. Cartello requires macOS 27 or later. [Verify the download and back up existing saves](macOS/Release.md#install-and-recover) before upgrading.
+
+## Build on Mac
 
 Follow the [toolchain checklist](macOS/README.md#build) to set up Xcode 27, Rust, Python and the graphics build tools. Then run these commands in Terminal.
 

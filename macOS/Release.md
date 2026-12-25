@@ -1,6 +1,6 @@
 # First public release
 
-Cartello **1.0** is the planned first release. Use `1.0.0` in Cargo, the app bundle and the update feed. Keep the release notes marked as a draft during development. When the release is approved for preparation, review the notes, remove the draft label and use the matching `v1.0.0` tag on the reviewed commit.
+Cartello **1.0** uses version `1.0.0` in Cargo, the app bundle and the update feed. Match the reviewed commit to the `v1.0.0` tag. For each subsequent release, review the notes and increase both the version and the build number.
 
 The public app targets Apple silicon and macOS 27 or later. Keep the only public renderer, KosmicKrisp, in the ZIP. A release draft remains private until a maintainer approves the actual downloaded bytes. A green branch build alone does not qualify a release.
 
@@ -47,13 +47,15 @@ python3 -B macOS/Dependencies/release.py qualify --tag "$TAG" --build "$BUILD" -
 
 ## Sign and verify
 
-This step submits the public binary to Apple. Use the local Developer ID Application identity in `SIGN_IDENTITY` and the name of an existing notarytool Keychain profile in `CARTELLO_NOTARY_PROFILE`. Keep passwords and private keys out of the repository, workflow logs and command arguments. Review [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+This step submits the public binary to Apple. Use the local Developer ID Application identity in `SIGN_IDENTITY` and choose exactly one notarization profile. Set `CARTELLO_NOTARY_PROFILE` for an existing notarytool Keychain profile, or `CARTELLO_ASC_PROFILE` for a local [App Store Connect CLI](https://asccli.sh) profile with access to the signing team’s [Notary API](https://developer.apple.com/documentation/notaryapi). Verify the latter with `asc --profile "$CARTELLO_ASC_PROFILE" notarization list --limit 1` before signing. The CLI path uses `asc notarization submit --wait` and `asc notarization log --fetch` (CLI version 7.22.0). Keep passwords and private keys out of the repository, workflow logs and command arguments. Review [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
 ```sh
 python3 -B macOS/Dependencies/release.py distribute --tag "$TAG" --build "$BUILD"
 ```
 
 The tool compares the tag, build, source and qualification evidence, signs nested libraries, records the new core fingerprint, signs the player and parent with separate entitlements, requires acceptance, retrieves the notary log and staples the app. It rebuilds the ZIP, verifies the extracted signature, ticket and Gatekeeper assessment and checks the final digest. A failed signing attempt requires a fresh qualification before redistributing changed bytes.
+
+**Local release.** Without a configured release runner, a tag runs the ordinary hosted build checks. Qualify, sign and notarize on the release Mac using the steps above. Create a draft against the verified tag with only the six files listed above and use the same download checks before publication.
 
 **GitHub automation.** Restrict `v*` tags and protect the `release` environment with required reviewers. Keep the private runner disconnected until this is configured. Route the [tag job](../.github/workflows/build.yml) with the repository variable `MACOS_RELEASE_RUNNER`. Set `CARTELLO_PREVIOUS_APP`, `CARTELLO_SPARKLE_PUBLIC_KEY` and `CARTELLO_NOTARY_PROFILE` as release environment variables and `APPLE_DEVELOPER_ID` as the identity selector secret. The signing key and notary profile stay in the runner’s Keychain. The workflow calculates the build number from the run number and attempt. An isolated Ubuntu job verifies all three checksums before creating a draft. No workflow publishes a final release. Follow [GitHub’s guidance on trusted runners](https://docs.github.com/en/actions/reference/security/secure-use).
 

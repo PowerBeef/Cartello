@@ -380,7 +380,7 @@ python3 -B macOS/Dependencies/archive.py
 
 The packager checks the public app, creates the ZIP, extracts it at another path and verifies its signature and dependencies. It writes `target/Cartello-macOS-arm64.zip` and `target/Cartello-macOS-arm64.json` with the archive SHA-256 and build details. A matching `.zip.sha256` file can be checked with `shasum -a 256 -c` from the target directory. The public and profiling builds retain matching dSYMs outside the app. Only the public variant can be packaged. Local builds are ad hoc signed and do not go through notarization.
 
-The [tag release workflow](../.github/workflows/build.yml) uses Developer ID signing and notarization. It requires a dedicated `MACOS_RELEASE_RUNNER` and the protected release environment described in the [release checklist](Release.md). The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
+The [tag release workflow](../.github/workflows/build.yml) runs hosted checks by default. Automated Developer ID signing and notarization are opt-in. They require a dedicated `MACOS_RELEASE_RUNNER` and the protected release environment described in the [release checklist](Release.md). The [manual qualification workflow](../.github/workflows/native-macos.yml) builds both variants on a trusted runner and uploads build information and synthetic results.
 
 ## Profile gameplay locally
 

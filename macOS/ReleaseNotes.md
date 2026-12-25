@@ -1,8 +1,10 @@
 # Cartello 1.0 for Apple silicon
 
-**Unreleased draft · Requires macOS 27 or later**
+**Requires macOS 27 or later on Apple silicon**
 
 Cartello runs Nintendo 64 games you supply. The Mac app includes a resizable library, keyboard input, native gamepad profiles and the KosmicKrisp graphics driver. It includes no games or commercial box art.
+
+Download **Cartello-macOS-arm64.zip** and its matching SHA-256 file below. [Verify the download](Release.md#install-and-recover), then drag Cartello to Applications. **Cartello-source.zip** includes both pinned submodules for building from source.
 
 - Use **Cartello → Check for Updates…** to review a new release. Automatic checks run daily from the library and can be turned off in **Settings → Software Update**.
 - Add files or a folder from the File menu. Cartello remembers read-only access. Use **Locate Game** if a file moves or its drive needs authorization.

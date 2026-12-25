@@ -1,3 +1,3 @@
-Cartello now checks for new releases from the library. Review an update when you’re ready and let Cartello install it and reopen.
+Cartello 1.0 brings your Nintendo 64 library to Apple silicon. Play with a keyboard or controller, save and resume from the pause menu, and browse cheats offline.
 
-This release also includes the in-game pause menu, controller shortcuts and automatic full screen.
+Requires macOS 27 or later. Bring your own games. Back up your saves before importing data from an earlier build.

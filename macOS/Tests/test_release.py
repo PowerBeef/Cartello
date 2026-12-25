@@ -63,6 +63,32 @@ class ReleaseTests(unittest.TestCase):
                     release.distribute(version, "1")
             execute.assert_not_called()
 
+    def test_notarization_checks_apple_status_and_submitted_bytes(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, "command") as run:
+            folder = Path(temp)
+            archive = folder / "submission.zip"
+            archive.write_bytes(b"qualified")
+            log = folder / "notary-log.json"
+            for asc in (True, False):
+                keychain, cli = (None, "test") if asc else ("test", None)
+                for status, digest, accepted in (("Accepted", release.fingerprint(archive), True),
+                                                 ("Accepted", "wrong", False),
+                                                 ("Invalid", release.fingerprint(archive), False)):
+                    receipt = ({"data": {"id": "abc", "attributes": {"status": status}}}
+                               if asc else {"id": "abc", "status": status})
+                    log.write_text(json.dumps({"status": "Accepted", "sha256": digest}))
+                    with patch.object(release, "ZIP", archive), patch.object(
+                            release, "output", return_value=json.dumps(receipt)) as submit:
+                        if accepted:
+                            release.notarize(folder, keychain, cli)
+                        else:
+                            with self.assertRaises(SystemExit):
+                                release.notarize(folder, keychain, cli)
+                        self.assertEqual(submit.call_args.args[0], "asc" if asc else "xcrun")
+                        self.assertIn(archive, submit.call_args.args)
+                        self.assertIn("abc", run.call_args.args)
+                        self.assertEqual(run.call_args.args[-1], log)
+
     def test_qualification_is_bound_to_source_and_app(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

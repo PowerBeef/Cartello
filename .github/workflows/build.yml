@@ -23,7 +23,8 @@ env:
 jobs:
   build-macos:
     # Never send pull requests to the manual graphics qualification runner.
-    if: github.ref_type != 'tag'
+    # Locally signed releases still get the hosted checks on the tagged commit.
+    if: github.ref_type != 'tag' || vars.MACOS_RELEASE_RUNNER == ''
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -77,10 +78,10 @@ jobs:
 
   release:
     name: Qualify and notarize the public app
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && vars.MACOS_RELEASE_RUNNER != ''
     # Restrict this environment to reviewed v* tags on a dedicated release Mac.
     environment: release
-    runs-on: ${{ vars.MACOS_RELEASE_RUNNER || 'macos-latest' }}
+    runs-on: ${{ vars.MACOS_RELEASE_RUNNER }}
     timeout-minutes: 180
     steps:
       - name: Require a configured release Mac
