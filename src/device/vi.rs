@@ -27,9 +27,53 @@ pub struct Vi {
     field_cycles: u64,
     scanout_field: u64,
     pub elapsed_time: f64,
+    #[cfg(cartello_native)]
+    #[serde(skip)]
+    raster: Option<RasterClock>,
+}
+
+// Guest half-line deadlines. H_SYNC describes ordinary rows, VI_LEAP
+// overrides the second row according to the repeating five-field pattern.
+#[cfg(cartello_native)]
+#[derive(Clone, Copy, Default)]
+struct RasterClock {
+    row_ticks: u64,
+    leap_ticks: u64,
+    rows: u64,
+    phase: u64,
+    rate: u64,
+    first: u64,
+}
+
+#[cfg(cartello_native)]
+impl RasterClock {
+    fn time(&self, rows: u64) -> u64 {
+        let rows = rows.min(self.rows);
+        match rows {
+            0 => 0,
+            1 => self.first,
+            _ => self.first + ((rows - 2) * self.row_ticks + self.leap_ticks) * self.rate,
+        }
+    }
+    fn row(&self, elapsed: u64, clock: u64) -> u64 {
+        let scaled = (elapsed + 1) * clock - 1;
+        if scaled < self.first {
+            return 0;
+        }
+        let ticks = (scaled - self.first) / self.rate;
+        if ticks < self.leap_ticks {
+            1
+        } else {
+            2 + (ticks - self.leap_ticks) / self.row_ticks
+        }
+    }
 }
 
 impl Vi {
+    #[cfg(cartello_native)]
+    pub(crate) fn leap_phase(&self) -> u64 {
+        self.raster.map_or(0, |t| t.phase)
+    }
     // The RI tracks 1 MiB banks. Use the active framebuffer origin for
     // a bank-level contention estimate without tracing individual pixels.
     pub(super) fn scanout_bank(&self) -> Option<u64> {
@@ -46,12 +90,23 @@ impl Vi {
         }
     }
 
-    fn current_field(&self) -> u64 {
+    // The reference takes the VI snapshot after incrementing the
+    // field bit. Our image is published just before schedule_field.
+    #[cfg(cartello_native)]
+    pub(crate) fn wrap_parity(&self) -> u32 {
+        ((self.scanout_field ^ self.half_lines) & 1) as u32
+    }
+
+    pub(crate) fn current_field(&self) -> u64 {
         // The scanline counter alternates fields only with an odd half-line total.
         self.scanout_field & self.half_lines
     }
 
     fn cycles_at_line(&self, line: u64) -> u64 {
+        #[cfg(cartello_native)]
+        if let Some(t) = self.raster {
+            return t.time(line.div_ceil(2)) / self.clock;
+        }
         (line * self.field_cycles).div_ceil(self.half_lines)
     }
 }
@@ -79,9 +134,76 @@ fn schedule_field(device: &mut device::Device, start: u64) {
         let h_total = u64::from((vi.regs[VI_H_SYNC_REG] & 0xfff) + 1);
         vi.half_lines * h_total * device.cpu.clock_rate / (2 * vi.clock)
     };
+    #[cfg(cartello_native)]
+    if device.native.lines.is_some() && vi.half_lines != 0 {
+        // Progressive fields do not advance the interlace bit. Use the mode
+        // of the field that just finished, including a mid-field V_SYNC write.
+        if was_active && vi.half_lines & 1 == 0 {
+            vi.scanout_field ^= 1;
+        }
+        let prev = vi.raster.unwrap_or_default();
+        let phase = if was_active { (prev.phase + 1) % 5 } else { 0 };
+        let which = (u64::from(vi.regs[VI_H_SYNC_REG]) >> (16 + phase)) & 1;
+        let row_ticks = u64::from(vi.regs[VI_H_SYNC_REG] & 4095) + 1;
+        let leap = u64::from((vi.regs[8] >> (16 * which)) & 4095);
+        let timing = RasterClock {
+            row_ticks,
+            leap_ticks: if leap == 0 { row_ticks } else { leap },
+            rows: (vi.half_lines - vi.current_field()).div_ceil(2),
+            phase,
+            rate: device.cpu.clock_rate,
+            first: if was_active {
+                row_ticks * device.cpu.clock_rate + prev.time(prev.rows) % vi.clock
+            } else {
+                // Inactive VI in ares advances in 0x800-clock intervals.
+                // The first increment is on the next edge of that oscillator.
+                // Count writes change the epoch, never the oscillator phase.
+                let period = 0x800 * device.cpu.clock_rate;
+                let scaled = (device.native.epoch + i128::from(start)) * i128::from(vi.clock);
+                period - scaled.rem_euclid(i128::from(period)) as u64
+            },
+        };
+        vi.field_cycles = (timing.time(timing.rows) / vi.clock).max(1);
+        vi.raster = Some(timing);
+    }
     let end = start + vi.field_cycles;
     device::events::create_event_at(device, device::events::EVENT_TYPE_VI_FIELD, end);
     schedule_vertical_interrupt(device, start);
+    #[cfg(cartello_native)]
+    {
+        reserve_video(device);
+        if let Some(lines) = device.native.lines.as_mut() {
+            lines.begin(device.vi.regs[VI_V_SYNC_REG] >= 600);
+            next_scanline(device);
+        }
+    }
+}
+
+#[cfg(cartello_native)]
+pub(crate) fn reserve_video(d: &mut device::Device) {
+    use crate::native::bus::{Client, request};
+    // Approximate source traffic over the visible half-lines. Blanking
+    // has no pixel requests. Never charge host presentation or VI taps.
+    let v = &d.vi;
+    let kind = v.regs[VI_STATUS_REG] & VI_TYPE_MASK;
+    let width = u64::from(v.regs[2] & 0xfff);
+    let range = v.regs[VI_V_START_REG];
+    let first = u64::from((range >> 16) & VI_V_MASK).min(v.half_lines);
+    let last = u64::from(range & VI_V_MASK).min(v.half_lines);
+    let (end, duration, bytes) = if kind >= 2 && first < last && v.field_cycles != 0 {
+        let stop = v.cycles_at_line(last);
+        let end = field_end(d).saturating_sub(v.field_cycles - stop);
+        (
+            end,
+            stop - v.cycles_at_line(first),
+            width * ((last - first) / 2) * if kind == 2 { 2 } else { 4 },
+        )
+    } else {
+        (0, 0, 0)
+    };
+    let origin = (v.regs[VI_ORIGIN_REG] & 0xffffff) as usize;
+    request(d, Client::Video, end, duration, bytes);
+    d.native.bus.traffic.track_reads(Client::Video, origin);
 }
 
 fn field_end(device: &device::Device) -> u64 {
@@ -134,6 +256,8 @@ fn current_line(device: &device::Device) -> u32 {
     let elapsed = elapsed_field_cycles(device, now);
     let field = vi.current_field();
     let line = elapsed * vi.half_lines / vi.field_cycles;
+    #[cfg(cartello_native)]
+    let line = vi.raster.map_or(line, |t| 2 * t.row(elapsed, vi.clock));
     ((line.min(vi.half_lines - 1 - field) & !1) | field) as u32
 }
 
@@ -154,6 +278,17 @@ pub fn read_regs(
 
 pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u32) {
     let reg = ((address & 0xffff) >> 2) as usize;
+    #[cfg(cartello_native)]
+    if device.native.timing {
+        #[cfg(cartello_native)]
+        crate::native::edges::event(device, 8, "VI", reg as u32, value, 0);
+        device.native.vertical_event(
+            device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG],
+            reg,
+            value,
+            current_line(device) >> 1,
+        );
+    }
     if reg == VI_CURRENT_REG {
         device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_VI);
         return;
@@ -163,6 +298,11 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
     device::memory::masked_write_32(&mut device.vi.regs[reg], value, mask);
     let value = device.vi.regs[reg];
     let changed = old ^ value;
+    #[cfg(cartello_native)]
+    if changed & 0xfff != 0 && reg == VI_H_SYNC_REG {
+        crate::native::bus::retire_requests(device);
+        refresh_clock(device);
+    }
     let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
     match reg {
         VI_STATUS_REG | VI_V_SYNC_REG => {
@@ -170,6 +310,14 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
             let active = device.vi.configured_half_lines() != 0;
             if active != (device.vi.half_lines != 0) {
                 schedule_field(device, now);
+            }
+            #[cfg(cartello_native)]
+            if active
+                && device.vi.raster.is_some()
+                && reg == VI_V_SYNC_REG
+                && device.vi.half_lines != device.vi.configured_half_lines()
+            {
+                retime_field(device, now);
             }
         }
         VI_V_INTR_REG if changed & VI_V_MASK != 0 => {
@@ -180,9 +328,70 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
         }
         _ => {}
     }
+    #[cfg(cartello_native)]
+    if changed != 0
+        && matches!(reg, 2 | VI_V_START_REG | VI_ORIGIN_REG)
+        && device.vi.half_lines != 0
+    {
+        // Repoint the bus, retaining every previously sampled row.
+        reserve_video(device);
+    }
+    #[cfg(not(cartello_native))]
     ui::video::set_register(reg as u32, value);
 }
 
+// A live change to V_SYNC changes the next wrap, without resetting
+// the horizontal oscillator or replaying any lines already scanned.
+#[cfg(cartello_native)]
+fn retime_field(d: &mut device::Device, now: u64) {
+    let elapsed = elapsed_field_cycles(d, now);
+    let vi = &mut d.vi;
+    let mut clock = vi.raster.unwrap();
+    vi.half_lines = vi.configured_half_lines();
+    let current = clock.row(elapsed, vi.clock);
+    clock.rows = (vi.half_lines - vi.current_field())
+        .div_ceil(2)
+        .max(current + 1);
+    vi.field_cycles = (clock.time(clock.rows) / vi.clock).max(1);
+    vi.raster = Some(clock);
+    let end = now + vi.field_cycles.saturating_sub(elapsed);
+    device::events::create_event_at(d, device::events::EVENT_TYPE_VI_FIELD, end);
+    reprogram_vertical_interrupt(d, now);
+    reserve_video(d);
+    next_scanline(d);
+}
+
+#[cfg(cartello_native)]
+fn next_scanline(d: &mut device::Device) {
+    let vi = &d.vi;
+    let lines = d.native.lines.as_ref().unwrap();
+    if vi.half_lines == 0 || lines.row >= lines.height() {
+        device::events::remove_event(d, device::events::EVENT_TYPE_UPDATE_SCREEN);
+        return;
+    }
+    // Schedule relative to the field origin, never from late host completion.
+    let first = if vi.regs[VI_V_SYNC_REG] >= 600 {
+        45
+    } else {
+        35
+    };
+    let line = first + 2 * lines.row as u64 - vi.current_field();
+    let when = field_end(d)
+        .saturating_sub(vi.field_cycles - vi.cycles_at_line(line.min(vi.half_lines - 1)));
+    device::events::create_event_at(d, device::events::EVENT_TYPE_UPDATE_SCREEN, when);
+}
+
+#[cfg(cartello_native)]
+pub fn update_screen(device: &mut device::Device) {
+    if device.native.lines.is_some() {
+        crate::native::sample_line(device);
+        next_scanline(device);
+    } else {
+        crate::native::field(device);
+    }
+}
+
+#[cfg(not(cartello_native))]
 pub fn update_screen(device: &mut device::Device) {
     let in_rollback = device.in_rollback();
     if !in_rollback {
@@ -208,6 +417,10 @@ pub fn update_screen(device: &mut device::Device) {
             return;
         }
         device::ai::finish_field(device);
+        #[cfg(cartello_profile)]
+        if let Some(trace) = device.ui.video.behavior.as_mut() {
+            trace.field(&device.vi.regs);
+        }
         device.ui.speed_limiter.frame_counter += 1;
         ui::video::record_field(&mut device.ui.video);
     }
@@ -253,7 +466,22 @@ pub fn field_event(device: &mut device::Device) {
         crate::retroachievements::do_frame();
     }
 
+    #[cfg(cartello_native)]
+    if device.native.lines.is_some() {
+        if device.vi.half_lines != 0 {
+            crate::native::field(device);
+        }
+        schedule_field(device, start);
+        return;
+    }
     schedule_field(device, start);
+    // A serrated field ends before the guest can read the new parity and
+    // update ORIGIN. Waiting until V_START would display the next buffer.
+    #[cfg(cartello_native)]
+    if device.vi.regs[VI_STATUS_REG] & 0x40 != 0 && device.vi.half_lines & 1 != 0 {
+        update_screen(device);
+        return;
+    }
     let vi = &device.vi;
     let v_start = u64::from((vi.regs[VI_V_START_REG] >> 16) & VI_V_MASK);
     // Let the vblank handler update the framebuffer before scanout.
@@ -270,13 +498,44 @@ pub fn field_event(device: &mut device::Device) {
 }
 
 pub fn vertical_interrupt_event(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    if device.native.timing {
+        device.native.vertical_event(
+            device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG],
+            16,
+            device.vi.regs[VI_V_INTR_REG],
+            current_line(device) >> 1,
+        );
+    }
     device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_VI);
 }
 
+#[cfg(cartello_native)]
+pub(crate) fn refresh_clock(d: &mut device::Device) {
+    let now = d.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] * device::bus::CPU;
+    let clocks = u64::from((d.vi.regs[VI_H_SYNC_REG] & 0xfff) + 1);
+    let period = clocks * d.cpu.clock_rate * device::bus::CPU;
+    d.native.bus.traffic.banks.configure(
+        now,
+        d.ri.regs[device::ri::RI_REFRESH_REG],
+        period,
+        d.vi.clock,
+    );
+}
+
 pub fn init(device: &mut device::Device) {
-    device.vi.clock = if device.cart.pal { 49656530 } else { 48681812 };
+    // Match the NTSC crystal used by pinned ares. A restored v1
+    // device keeps its own serialized oscillator.
+    let ntsc = if cfg!(cartello_native) {
+        48_681_818
+    } else {
+        48_681_812
+    };
+    device.vi.clock = if device.cart.pal { 49_656_530 } else { ntsc };
     device.vi.regs[VI_V_INTR_REG] = VI_V_MASK;
     device.vi.regs[VI_H_SYNC_REG] = 0x7ff;
+    #[cfg(cartello_native)]
+    refresh_clock(device);
     schedule_field(device, device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
 }
 

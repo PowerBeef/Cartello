@@ -255,6 +255,13 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
     }
 }
 
+#[cfg(cartello_native)]
+pub fn play_buffer(device: &mut device::Device, bytes: &[u8]) {
+    if !device.ui.audio.audio_stream.is_null() {
+        append_samples(&mut device.ui.audio.primary_buffer, bytes, 0, bytes.len());
+    }
+}
+
 fn append_samples(out: &mut Vec<i16>, rdram: &[u8], address: usize, length: usize) {
     // Each native RDRAM word holds right then left in little-endian byte order.
     // AI addresses and lengths are aligned. Unmapped words read as silence.

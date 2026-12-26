@@ -10,10 +10,18 @@ rust-version = "1.100.1"
 [features]
 # KosmicKrisp is always compiled. Public builds enable no optional services.
 default = []
+native-lab = []
 internal-moltenvk = []
 netplay = ["dep:matchbox_socket", "dep:ggrs", "dep:rustls", "dep:tokio"]
 achievements = ["dep:reqwest", "dep:discord-rich-presence", "dep:rustls", "tokio/time", "tokio/macros"]
 dev-usb = ["tokio/net", "tokio/io-util", "tokio/time", "tokio/macros"]
+
+[[bin]]
+name = "cartello-native-lab"
+path = "src/native_lab.rs"
+required-features = ["native-lab"]
+test = false
+bench = false
 
 [lib]
 crate-type = ["cdylib"]

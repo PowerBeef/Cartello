@@ -29,43 +29,71 @@ def read(area, run_id, filename):
 def list_runs() -> list[str]:
     """List up to 50 recent local synthetic run IDs."""
     runs = []
-    for area, name in (('results', 'check.json'), ('traces', 'diagnostic.json')):
+    for area, name in (('results', 'summary.json'), ('behavior', 'report.json'), ('traces', 'diagnostic.json')):
         for path in (LAB / area).glob('*/' + name):
             run_id = path.parent.name
             if ID.fullmatch(run_id) and path.resolve() == path:
+                if area == 'results' and not run_id.startswith('measure-'):
+                    continue
+                if area == 'behavior':
+                    try:
+                        first_divergence(run_id)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        continue
                 runs.append((path.stat().st_mtime, run_id))
     return [run_id for _, run_id in sorted(runs, reverse=True)[:50]]
 
 
 def first_divergence(run_id: str) -> dict:
-    """Report the first differing image stage and field, if any."""
-    data = json.loads(read('results', run_id, 'check.json'))['divergence']
-    if data is None:
+    """Read the first differing observation of a synthetic ares replay."""
+    from ares_reference import REV, LIB_HASH, stamp, sha
+    from compare import OPTIONS
+    if not run_id.startswith('ares-'):
+        raise ValueError('Expected a synthetic ares result')
+    data = json.loads(read('behavior', run_id, 'report.json'))
+    if (data.get('synthetic') is not True or data.get('reference') != 'ares' or data.get('schema') != 2
+            or data.get('revision') != REV or data.get('adapter') != stamp() or data.get('boots') != 3):
+        raise ValueError('Unexpected behavior reference')
+    hashes = data['runs']
+    candidate = data['candidate']
+    if (set(hashes) != {'ares', 'candidate'} or data['settings'] != OPTIONS
+            or data['runner'] != sha((ROOT / 'macOS/Tests/compare.py').read_bytes())
+            or candidate['variant'] != 'profile' or candidate['services'] is not False
+            or data['renderer'] != LIB_HASH or data['memory'] not in (4, 8)
+            or data['region'] != 'NTSC' or not 61 <= data['fields'] <= 107880
+            or data['polls'] not in (0, data['fields'] - 1) or data['ai_words'] != 2*data['polls']):
+        raise ValueError('Invalid replay manifest')
+    digests = [data['binary'], data['case'], data['script'], data['boot_code'],
+               candidate['source'], candidate['binary'], candidate['player']]
+    for sequence in hashes.values():
+        if not isinstance(sequence, list) or len(sequence) != 3 or len(set(sequence)) != 1:
+            raise ValueError('Incomplete or unstable run')
+        digests.extend(sequence)
+    if any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in digests):
+        raise ValueError('Missing provenance')
+    status = data['status']
+    if (hashes['ares'] == hashes['candidate']) != (status == 'pass'):
+        raise ValueError('Disagreeing hashes and verdict')
+    delta = data.get('divergence')
+    if status == 'pass' and delta is None:
         return {'match': True}
-    if data['stage'] not in ('vi', 'final'):
-        raise ValueError('Unknown stage')
-    return dict(match=False, stage=data['stage'], field=int(data['field']))
+    if status != 'diverged' or not delta or delta['stage'] not in ('polls', 'vi', 'ai', 'rgb', 'length'):
+        raise ValueError('Incomplete replay')
+    if not 0 <= delta['field'] < data['fields']:
+        raise ValueError('Invalid divergence location')
+    return dict(match=False, stage=delta['stage'], field=int(delta['field']))
 
 
 def compare_runs(run_id: str) -> dict:
-    """Revalidate a completed comparison and summarize CPU spread in microseconds per field."""
-    import duckdb
-    from compare_runs import summarize_pairs
-    data = json.loads(read('results', run_id, 'summary.json'))
+    """Recompute descriptive statistics of one candidate. No paired executables."""
+    from compare_runs import summarize_current
+    if not run_id.startswith('measure-'):
+        raise ValueError('Expected a candidate measurement')
     rows = [json.loads(row) for row in read('results', run_id, 'rows.jsonl').splitlines()]
-    meta = json.loads(read('results', run_id, 'manifest.json'))
-    if not first_divergence(run_id)['match'] or meta['workload'] != rows[0]['workload']:
-        raise ValueError('Image or manifest mismatch')
-    if 'pairs' in meta and (2 * meta['pairs'] != len(rows) or meta['threshold_pct'] != data['threshold_pct']):
-        raise ValueError('Unfinished or mismatched plan')
-    report = summarize_pairs(rows, float(data['threshold_pct']))
-    if data != report:
+    plan = json.loads(read('results', run_id, 'manifest.json'))
+    report = summarize_current(rows, plan)
+    if json.loads(read('results', run_id, 'summary.json')) != report:
         raise ValueError('Summary does not match rows')
-    with duckdb.connect(config={'enable_external_access': False}) as db:
-        db.execute('CREATE TABLE samples(side VARCHAR, cpu DOUBLE)')
-        db.executemany('INSERT INTO samples VALUES (?, ?)', [(r['side'], r['cpu_us_per_field']) for r in rows])
-        report['cpu_range_us'] = db.execute(
-            'SELECT side, min(cpu), max(cpu) FROM samples GROUP BY side ORDER BY side').fetchall()
     return report
 
 

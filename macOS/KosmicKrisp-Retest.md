@@ -1,5 +1,7 @@
 # KosmicKrisp integration and Indiana Jones retest
 
+> Historical report. Earlier commands, builds and configurations are excluded from the [current comparison protocol](Development.md#game-behavior-with-ares).
+
 > **Current renderer policy** — The [public Mac app](README.md#graphics) uses KosmicKrisp exclusively. MoltenVK is the [internal comparison driver](README.md#internal-comparison-build). This document records the earlier development work.
 
 **24 December 2026 · Apple M6 · 16 GiB · macOS 27.3 · MoltenVK 1.4.2 · Mesa KosmicKrisp 26.3.3**

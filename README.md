@@ -129,6 +129,8 @@ open target/Cartello.app
 
 The first build compiles Mesa. Later builds reuse the graphics runtime. [Update an existing checkout](CONTRIBUTING.md#update-an-existing-checkout) or run the [local checks](macOS/Release.md#local-checks) on Apple silicon.
 
+The [native core roadmap](docs/n64/apple-silicon-core-plan.md) covers the experimental ARM64 and Metal 4.1 worker. The [verification log](docs/n64/native-progress.md#accuracy-checkpoint) tracks what has passed on M6 and what remains open. The public app still uses KosmicKrisp.
+
 [Contributing](CONTRIBUTING.md) · [N64 hardware and software](docs/n64/README.md) · [Accuracy and profiling](macOS/Development.md) · [Release process](macOS/Release.md)
 
 ## Credits and license

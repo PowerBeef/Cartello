@@ -44,13 +44,19 @@ After moving a checkout, open the new folder in your editor. See the [Mac troubl
 | Graphics initialization, memory use and shader preparation | [src/ui/video.rs](src/ui/video.rs), [parallel-rdp/interface.cpp](parallel-rdp/interface.cpp) and [build.rs](build.rs) |
 | Mac dependency preparation and bundle checks | [macOS/Dependencies](macOS/Dependencies) |
 | Optional services | [Feature declarations](Cargo.toml) and [internal setup](macOS/README.md#optional-developer-services) |
-| Save compatibility | [Persistent data](src/ui/storage.rs) and [cross-version check](macOS/Tests/save_compatibility.py) |
+| Save compatibility | [Persistent data](src/ui/storage.rs) and [immutable format checks](macOS/Tests/save_compatibility.py) |
 | Software updates | [Checks and prompts](macOS/App/SoftwareUpdates.swift) · [Version policy](macOS/App/UpdatePolicy.swift) · [Feed signing](macOS/Dependencies/sparkle.py) · [Release setup](macOS/Release.md#release-mac-setup) |
 | Project logo and Mac app icon | [Source artwork](data/icon/artwork.jpg) · [Icon generator](data/icon/generate.swift) |
 
 To update the logo, replace [the square sRGB artwork](data/icon/artwork.jpg) with a JPEG at least 1024 pixels wide. Run [`./data/icon/generate.sh`](data/icon/generate.sh) from the repository root. Keep the README logo and Mac icon PNGs together with the source artwork. Both full and Swift-only builds regenerate all ten icon sizes. The package audit checks the app’s icon reference, the complete size set and the 1024-pixel image against the Mac icon PNG.
 
 After updating the icon, controller illustration or published replay table, run `python3 -B docs/brand/generate.py` to refresh the [README graphics](docs/brand). Check the wide and narrow layouts together. The [memory chart](README.md#performance) reads the stock and optimized KosmicKrisp columns from the [matched replays](macOS/KosmicKrisp-Retest.md#throughput-and-physical-footprint). Keep the chart description in the README in sync with the data.
+
+## Native core contributions
+
+Check the [roadmap](docs/n64/apple-silicon-core-plan.md) and [progress record](docs/n64/native-progress.md) before changing a device. The isolated worker targets ARM64 and Metal 4.1. The public SwiftUI player still uses KosmicKrisp. Keep lab entitlements, test adapters and alternate drivers outside the distributed app.
+
+Follow the [accuracy guide](docs/n64/accuracy-evidence.md). State which manual or measurement supports a prediction, reduce it to a generated test, and record the first disagreement. Run fresh paired boots only for explicitly requested comparisons. Keep source-derived game details, manual copies and test media local. A documentation or Git task does not start a gameplay suite.
 
 ## Choose checks for the change
 
@@ -72,9 +78,9 @@ The presentation shaders are embedded in `parallel-rdp/spirv.hpp` and `parallel-
 
 ## Share a change
 
-Keep each pull request focused. Describe the behavior, affected platforms and checks performed. For graphics changes, distinguish frame comparisons from timing runs and include the build variant, hardware, resolution, VSync and cache state.
+Use [pinned ares](macOS/Development.md#game-behavior-with-ares) exclusively for game behavior. Record absolute performance of the current candidate in a separate run. Keep each pull request focused. Describe the behavior, affected platforms and checks performed. For graphics changes, distinguish frame comparisons from timing runs and include the build variant, hardware, resolution, VSync and cache state.
 
-Keep local games in `roms/` or outside the checkout. Use `target/` for generated apps, ZIPs and local reports. Review `git diff --cached --stat` and `git diff --cached --check` before committing. Exclude game files, save data, credentials and personal paths from commits, issue reports and CI uploads.
+Keep local games in `roms/` or outside the checkout. Use ignored `Research.local/` for private work. Use `target/` for generated apps, ZIPs and local reports. Review `git diff --cached --stat` and `git diff --cached --check` before committing. Exclude game files, save data, credentials and personal paths from commits, issue reports and CI uploads.
 
 Use the [issue tracker](https://github.com/PowerBeef/Cartello/issues/new/choose) for reproducible bugs. Include the game title, region, revision if known, and the shortest steps that show the problem. On Mac, **Game → Copy Graphics Details** collects renderer information without including the game path.
 

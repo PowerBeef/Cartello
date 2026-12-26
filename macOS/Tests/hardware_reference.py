@@ -1,15 +1,11 @@
-"""Local comparison of aligned console captures against a cold 1x profile replay."""
-import argparse
+"""Analysis helpers for physical hardware measurements only."""
 import hashlib
 import json
 from pathlib import Path
 import re
 import statistics
-import tempfile
 
-from graphics import run
 
-PROFILE = Path(__file__).resolve().parents[2] / "target/profile/Cartello.app"
 STRIDE = 30
 
 
@@ -91,52 +87,3 @@ def triangle_progress(samples, start, fields):
     if delta <= 0:
         raise ValueError(f"Triangle submission stopped after field {start}")
     return delta
-
-
-def measure(game, pad, fields, manifest=None, triangles_after=None):
-    if triangles_after is not None and not 0 <= triangles_after < fields:
-        raise ValueError("Landmark outside replay")
-    trace = pad.read_bytes()
-    if fields < 4 or len(trace) % 4 or len(trace) < 4 * fields:
-        raise ValueError("Provide a complete little-endian pad recording")
-    with game.open("rb") as stream:
-        header = stream.read(64)
-        if len(header) != 64 or header[:4] != b"\x80\x37\x12\x40" or game.suffix.lower() != ".z64":
-            raise ValueError("Use an uncompressed big-endian .z64 cartridge")
-        stream.seek(0)
-        identity = dict(rom_sha256=hashlib.file_digest(stream, "sha256").hexdigest(),
-                        pad_sha256=digest(trace), country=header[62], revision=header[63])
-    reference = references(manifest, identity, fields) if manifest else {}
-    samples = {}
-
-    def collect(field, rgb):
-        if field < fields:
-            if len(rgb) != 144 or field in samples:
-                raise ValueError("Malformed regional sample")
-            samples[field] = rgb
-
-    with tempfile.TemporaryDirectory(prefix="cartello-reference-") as directory:
-        root = Path(directory)
-        (root / ".cartello-test").touch()
-        (root / "pad.bin").write_bytes(trace)
-        result = run(PROFILE, game.resolve(), "kosmickrisp", root, fields, True,
-                     {"CARTELLO_PROFILE_STRIDE": str(STRIDE), "CARTELLO_PROFILE_REGIONS": "1"},
-                     {"upscale": 1, "vsync": False}, uncapped=True, timeout=90 + fields / 20,
-                     on_regions=collect)
-    if not samples or not result["profile"] or result["fields"] != fields:
-        raise ValueError("Incomplete profile replay or unsupported VI format")
-    report = dict(fields=fields, sampled=len(samples), **compare(reference, samples))
-    if triangles_after is not None:
-        report["later_triangles"] = triangle_progress(result["samples"], triangles_after, fields)
-    return report
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("game", type=Path)
-    parser.add_argument("pad", type=Path)
-    parser.add_argument("--fields", type=int, required=True)
-    parser.add_argument("--reference", type=Path)
-    parser.add_argument("--triangles-after", type=int, help="Require new 3D work after this field")
-    args = parser.parse_args()
-    print(json.dumps(measure(args.game, args.pad, args.fields, args.reference, args.triangles_after), indent=2))

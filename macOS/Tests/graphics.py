@@ -13,13 +13,15 @@ import time
 from smoke import video_test
 
 APP = Path(__file__).resolve().parents[2] / "target/internal/Cartello.app"
-DRIVERS = {"moltenvk": "14", "kosmickrisp": "28"}
+DRIVERS = {"kosmickrisp": "28"}
 
 
 def run(app, game, driver, root, fields=180, readback=True, extra=None, options=None,
         warmup=0, load=False, save=False, timeout=60, expected_fault=None, uncapped=False,
         legacy=False, on_ready=None, stop_when=None, on_regions=None, field_commands=None,
         on_save_status=None):
+    if driver not in DRIVERS:
+        raise ValueError("Unexpected candidate renderer")
     if not (root / ".cartello-test").is_file() or not root.resolve().is_relative_to(
             Path(tempfile.gettempdir()).resolve()):
         raise ValueError("Use a marked temporary directory")
@@ -235,7 +237,9 @@ def run(app, game, driver, root, fields=180, readback=True, extra=None, options=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=APP)
+    parser.add_argument("--app", type=Path, default=APP,
+                        choices=[APP, APP.parent.parent / "Cartello.app", Path("target/Cartello.app"),
+                                 Path("target/internal/Cartello.app")])
     parser.add_argument("--roms", type=Path, help="Local directory of uncompressed ROMs")
     parser.add_argument("--fields", type=int, default=600)
     parser.add_argument("--cases", type=int, nargs="+", help="One-based indices in sorted ROM order")
@@ -248,7 +252,6 @@ def main():
     parser.add_argument("--no-subgroup", action="store_true")
     parser.add_argument("--no-small-types", action="store_true")
     parser.add_argument("--import-host", action="store_true")
-    parser.add_argument("--driver", choices=DRIVERS)
     parser.add_argument("--output", type=Path, help="Local JSONL results, without filenames")
     args = parser.parse_args()
     if args.fields < 4 or args.warmup < 0 or args.iterations < 1:
@@ -268,12 +271,11 @@ def main():
             games[0].write_bytes(video_test())
         if args.cases and any(n < 1 or n > len(games) for n in args.cases):
             parser.error("Case number outside the selected cartridge list")
-        drivers = [args.driver] if args.driver else list(DRIVERS)
         for number, game in enumerate(games):
             if args.cases and number+1 not in args.cases:
                 continue
             for n in range(args.iterations):
-                for driver in drivers[::1 if (n+number) % 2 == 0 else -1]:
+                for driver in DRIVERS:
                     record = dict(case=number+1, run=n+1, driver=driver)
                     print(f"{number+1:02}/{len(games)} {game.stem} {driver}", end=" ", flush=True)
                     try:

@@ -1,5 +1,7 @@
 # KosmicKrisp implementation report
 
+> Historical report. Earlier commands, builds and configurations are excluded from the [current comparison protocol](Development.md#game-behavior-with-ares).
+
 > **Current renderer policy** — The [public Mac app](README.md#graphics) uses KosmicKrisp exclusively. MoltenVK is the [internal comparison driver](README.md#internal-comparison-build). This document records the earlier development work.
 
 This report records the first implementation. The [integration retest](KosmicKrisp-Retest.md) covers the newer experimental build with direct RDRAM import and smaller allocation pools.

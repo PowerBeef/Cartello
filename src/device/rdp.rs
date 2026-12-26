@@ -1,5 +1,8 @@
 use crate::{device, ui};
 
+#[cfg(cartello_native)]
+pub(crate) mod counters;
+
 pub const DPC_START_REG: usize = 0;
 pub const DPC_END_REG: usize = 1;
 pub const DPC_CURRENT_REG: usize = 2;
@@ -56,6 +59,11 @@ const CLOCK_PERIOD: u64 = 1 << 24;
 
 fn clock_phase(device: &device::Device, count: u64) -> u64 {
     let (rcp, cpu) = device::rsp_cpu::clock_ratio(device);
+    #[cfg(cartello_native)]
+    if device.rsp.cpu.running {
+        let phase = device.native.signal.edge * rcp / 2;
+        return (phase + device.rdp.regs_dpc[DPC_CLOCK_REG] as u64) % (CLOCK_PERIOD * cpu);
+    }
     let burst = if device.rsp.cpu.running {
         device.rsp.cpu.cycle_counter
     } else {
@@ -80,6 +88,11 @@ fn set_clock_phase(device: &mut device::Device, count: u64, phase: u64) {
 pub fn rebase_clock(device: &mut device::Device, new_count: u64) {
     let phase = clock_phase(device, device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
     set_clock_phase(device, new_count, phase);
+    #[cfg(cartello_native)]
+    device.native.rebase(
+        device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG],
+        new_count,
+    );
 }
 
 pub fn read_regs_dpc(
@@ -90,7 +103,16 @@ pub fn read_regs_dpc(
     if !device.rsp.cpu.running {
         device::cop0::add_cycles(device, 20);
     }
+    #[cfg(cartello_native)]
+    crate::native::signal::sync(device);
     let reg = (address & 0xFFFF) >> 2;
+    #[cfg(cartello_native)]
+    if matches!(
+        reg as usize,
+        DPC_STATUS_REG | DPC_BUFBUSY_REG | DPC_PIPEBUSY_REG | DPC_TMEM_REG
+    ) {
+        counters::sample(device);
+    }
     match reg as usize {
         DPC_STATUS_REG => {
             let value =
@@ -113,6 +135,8 @@ pub fn read_regs_dpc(
 }
 
 pub fn write_regs_dpc(device: &mut device::Device, address: u64, value: u32, mask: u32) {
+    #[cfg(cartello_native)]
+    crate::native::signal::sync(device);
     let reg = (address & 0xFFFF) >> 2;
     match reg as usize {
         DPC_CURRENT_REG | DPC_CLOCK_REG | DPC_BUFBUSY_REG | DPC_PIPEBUSY_REG | DPC_TMEM_REG => {}
@@ -150,24 +174,41 @@ pub fn write_regs_dpc(device: &mut device::Device, address: u64, value: u32, mas
 fn run_rdp(device: &mut device::Device) {
     // The RSP runs a whole burst while COUNT stands still, so commands it
     // submits arrive at COUNT plus its progress through the current burst.
+    #[cfg(not(cartello_native))]
     let rsp_cycles = if device.rsp.cpu.running {
         device::rsp_cpu::elapsed_cpu_cycles(device)
     } else {
         0
     };
+    #[cfg(not(cartello_native))]
     let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] + rsp_cycles;
+    #[cfg(cartello_native)]
+    let now = crate::native::signal::time(device);
+    #[cfg(cartello_native)]
+    let timer = {
+        if device.rdp.regs_dpc[DPC_CURRENT_REG] == device.rdp.regs_dpc[DPC_END_REG] {
+            return;
+        }
+        counters::begin(device);
+        crate::native::submit(device, now)
+    };
+    #[cfg(not(cartello_native))]
     let timer = ui::video::process_rdp_list(now);
     device.rdp.regs_dpc[DPC_STATUS_REG] |= DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY;
-    device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0xFFFFFF;
+    #[cfg(not(cartello_native))]
+    {
+        device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0xFFFFFF;
+    }
 
     if timer != 0 {
         device.rdp.regs_dpc[DPC_STATUS_REG] |= DPC_STATUS_CMD_BUSY;
-        device::events::create_event(device, device::events::EVENT_TYPE_DP, rsp_cycles + timer)
+        device::events::create_event_at(device, device::events::EVENT_TYPE_DP, now + timer)
     }
 }
 
 // keep the RDP's busy_until relative to COUNT when the CPU rewrites COUNT
 pub fn translate_busy_until(old_count: u64, new_count: u64) {
+    #[cfg(not(cartello_native))]
     ui::video::translate_rdp_busy_until(old_count, new_count)
 }
 
@@ -189,6 +230,10 @@ pub fn write_regs_dps(device: &mut device::Device, address: u64, value: u32, mas
 }
 
 fn update_dpc_status(device: &mut device::Device, w: u32) {
+    #[cfg(cartello_native)]
+    if w & (DPC_CLR_TMEM_CTR | DPC_CLR_PIPE_CTR | DPC_CLR_CMD_CTR) != 0 {
+        counters::sample(device);
+    }
     /* clear / set xbus_dmem_dma */
     if w & DPC_CLR_XBUS_DMEM_DMA != 0 {
         device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_XBUS_DMEM_DMA
@@ -218,15 +263,24 @@ fn update_dpc_status(device: &mut device::Device, w: u32) {
     }
 
     if w & DPC_CLR_TMEM_CTR != 0 {
-        device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_TMEM_BUSY;
+        #[cfg(not(cartello_native))]
+        {
+            device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_TMEM_BUSY;
+        }
         device.rdp.regs_dpc[DPC_TMEM_REG] = 0
     }
     if w & DPC_CLR_PIPE_CTR != 0 {
-        device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_PIPE_BUSY;
+        #[cfg(not(cartello_native))]
+        {
+            device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_PIPE_BUSY;
+        }
         device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0
     }
     if w & DPC_CLR_CMD_CTR != 0 {
-        device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_CMD_BUSY;
+        #[cfg(not(cartello_native))]
+        {
+            device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_CMD_BUSY;
+        }
         device.rdp.regs_dpc[DPC_BUFBUSY_REG] = 0
     }
 
@@ -243,10 +297,27 @@ fn update_dpc_status(device: &mut device::Device, w: u32) {
 pub fn init(device: &mut device::Device) {
     device.rdp.regs_dpc[DPC_STATUS_REG] |=
         DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY | DPC_STATUS_CBUF_READY;
-    device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0xFFFFFF;
+    #[cfg(not(cartello_native))]
+    {
+        device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0xFFFFFF;
+    }
 }
 
 pub fn rdp_interrupt_event(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    {
+        // An early CPU read can have joined the Metal submission already.
+        // FullSync still owes every guest RI transfer before raising MI_DP.
+        if !crate::native::bus::complete_io(
+            device,
+            crate::native::bus::Client::Raster,
+            device::events::EVENT_TYPE_DP,
+        ) {
+            return;
+        }
+        counters::finish(device);
+        crate::native::complete(device);
+    }
     device.rdp.regs_dpc[DPC_STATUS_REG] &=
         !(DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY | DPC_STATUS_CMD_BUSY);
 

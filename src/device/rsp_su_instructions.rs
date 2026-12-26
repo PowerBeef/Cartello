@@ -1,7 +1,6 @@
+use crate::device;
 use device::__m128i;
 use device::simd::*;
-include!("../compat/aarch64.rs");
-use crate::device;
 
 fn rd(opcode: u32) -> u32 {
     (opcode >> 11) & 0x1F
@@ -41,89 +40,55 @@ fn sign_extend_7bit_offset(offset: u8, shift_amount: u32) -> u32 {
     (((soffset) as i32) as u32) << shift_amount
 }
 
-fn modify_vpr8(vpr: &mut __m128i, element: u8, value: u8) {
-    let bytes = unsafe { &mut *(vpr as *mut __m128i as *mut [u8; 16]) };
-    bytes[15 - (element & 15) as usize] = value;
-}
-
-fn get_vpr8(vpr: __m128i, element: u8) -> u8 {
-    let bytes = unsafe { std::mem::transmute::<__m128i, [u8; 16]>(vpr) };
-    bytes[15 - (element & 15) as usize]
-}
-
-pub fn modify_vpr16(vpr: &mut __m128i, element: u8, value: u16) {
-    unsafe {
-        *vpr = match element & 7 {
-            0 => _mm_insert_epi16(*vpr, value as i32, 7),
-            1 => _mm_insert_epi16(*vpr, value as i32, 6),
-            2 => _mm_insert_epi16(*vpr, value as i32, 5),
-            3 => _mm_insert_epi16(*vpr, value as i32, 4),
-            4 => _mm_insert_epi16(*vpr, value as i32, 3),
-            5 => _mm_insert_epi16(*vpr, value as i32, 2),
-            6 => _mm_insert_epi16(*vpr, value as i32, 1),
-            7 => _mm_insert_epi16(*vpr, value as i32, 0),
-            _ => unreachable!(),
-        };
-    }
-}
-
-pub fn get_vpr16(vpr: __m128i, element: u8) -> u16 {
-    unsafe {
-        match element & 7 {
-            0 => _mm_extract_epi16(vpr, 7) as u16,
-            1 => _mm_extract_epi16(vpr, 6) as u16,
-            2 => _mm_extract_epi16(vpr, 5) as u16,
-            3 => _mm_extract_epi16(vpr, 4) as u16,
-            4 => _mm_extract_epi16(vpr, 3) as u16,
-            5 => _mm_extract_epi16(vpr, 2) as u16,
-            6 => _mm_extract_epi16(vpr, 1) as u16,
-            7 => _mm_extract_epi16(vpr, 0) as u16,
-            _ => unreachable!(),
+// RSP element zero is the most significant lane. Apple silicon is
+// little-endian, so all element sizes use the same reversed index. Keep
+// the native vector representation (including its serialized byte order).
+macro_rules! vector_lane {
+    ($get:ident, $set:ident, $ty:ty, $n:literal) => {
+        #[inline]
+        pub(super) fn $get(vpr: __m128i, element: u8) -> $ty {
+            // Both types contain 128 bits without padding or invalid values.
+            let lanes = unsafe { std::mem::transmute::<__m128i, [$ty; $n]>(vpr) };
+            lanes[($n - 1) - (element as usize & ($n - 1))]
         }
-    }
-}
 
-fn modify_vpr32(vpr: &mut __m128i, element: u8, value: u32) {
-    unsafe {
-        *vpr = match element & 3 {
-            0 => _mm_insert_epi32(*vpr, value as i32, 3),
-            1 => _mm_insert_epi32(*vpr, value as i32, 2),
-            2 => _mm_insert_epi32(*vpr, value as i32, 1),
-            3 => _mm_insert_epi32(*vpr, value as i32, 0),
-            _ => unreachable!(),
-        };
-    }
-}
-
-fn get_vpr32(vpr: __m128i, element: u8) -> u32 {
-    unsafe {
-        match element & 3 {
-            0 => _mm_extract_epi32(vpr, 3) as u32,
-            1 => _mm_extract_epi32(vpr, 2) as u32,
-            2 => _mm_extract_epi32(vpr, 1) as u32,
-            3 => _mm_extract_epi32(vpr, 0) as u32,
-            _ => unreachable!(),
+        #[inline]
+        pub(super) fn $set(vpr: &mut __m128i, element: u8, value: $ty) {
+            // A vector is at least as aligned as any of the scalar lanes.
+            // Borrow just for this update so no alias escapes the helper.
+            let lanes = unsafe { &mut *std::ptr::from_mut(vpr).cast::<[$ty; $n]>() };
+            lanes[($n - 1) - (element as usize & ($n - 1))] = value;
         }
-    }
+    };
 }
 
-fn modify_vpr64(vpr: &mut __m128i, element: u8, value: u64) {
-    unsafe {
-        *vpr = match element & 1 {
-            0 => _mm_insert_epi64(*vpr, value as i64, 1),
-            1 => _mm_insert_epi64(*vpr, value as i64, 0),
-            _ => unreachable!(),
-        };
-    }
-}
+vector_lane!(get_vpr8, modify_vpr8, u8, 16);
+vector_lane!(get_vpr16, modify_vpr16, u16, 8);
+vector_lane!(get_vpr32, modify_vpr32, u32, 4);
+vector_lane!(get_vpr64, modify_vpr64, u64, 2);
 
-fn get_vpr64(vpr: __m128i, element: u8) -> u64 {
-    unsafe {
-        match element & 1 {
-            0 => _mm_extract_epi64(vpr, 1) as u64,
-            1 => _mm_extract_epi64(vpr, 0) as u64,
-            _ => unreachable!(),
-        }
+#[test]
+fn lane_access_preserves_guest_order_and_adjacent_bits() {
+    let mut bits = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128;
+    let mut vector = device::zero_m128i();
+    modify_vpr128(&mut vector, bits);
+    macro_rules! exercise {
+        ($read:ident, $write:ident, $ty:ty, $e:ident) => {{
+            let width = <$ty>::BITS;
+            let shift = 128 - width * (1 + (u32::from($e) % (128 / width)));
+            let value = (bits >> shift) as $ty;
+            assert_eq!($read(vector, $e), value);
+            let new = value.rotate_left(3) ^ ($e as $ty).wrapping_mul(117);
+            $write(&mut vector, $e, new);
+            bits ^= u128::from(new ^ value) << shift;
+            assert_eq!(get_vpr128(vector), bits);
+        }};
+    }
+    for e in 0..=u8::MAX {
+        exercise!(get_vpr8, modify_vpr8, u8, e);
+        exercise!(get_vpr16, modify_vpr16, u16, e);
+        exercise!(get_vpr32, modify_vpr32, u32, e);
+        exercise!(get_vpr64, modify_vpr64, u64, e);
     }
 }
 
@@ -525,6 +490,7 @@ pub fn bgezal(device: &mut device::Device, opcode: u32) {
 }
 
 pub fn mfc0(device: &mut device::Device, opcode: u32) {
+    #[cfg(not(cartello_native))]
     let was_sync_point = device.rsp.cpu.sync_point;
     if rd(opcode) < device::rsp_interface::SP_REGS_COUNT as u32 {
         device.rsp.cpu.gpr[rt(opcode) as usize] = device::rsp_interface::read_regs(
@@ -544,6 +510,7 @@ pub fn mfc0(device: &mut device::Device, opcode: u32) {
     // RSP resumes instead of acting on a stale value. Delay slots are left alone
     // as the branch state can't be rewound. Semaphore reads are not re-executed:
     // the read itself sets the semaphore, so the value isn't stale.
+    #[cfg(not(cartello_native))]
     if !was_sync_point
         && device.rsp.cpu.sync_point
         && rd(opcode) != device::rsp_interface::SP_SEMAPHORE_REG as u32

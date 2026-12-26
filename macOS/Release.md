@@ -31,7 +31,7 @@ python3 -B macOS/Dependencies/release.py all
 | `native` | Portable tests, lane arithmetic, SPIR-V, both full and Swift-only builds, public archive, updater, sandbox, saves and synthetic graphics. Add `--no-graphics` to skip desktop tests. |
 | `endurance` | Optional long pacing tests on the internal build following `native`. Runs separately from `all`. |
 | `check` | Existing public app, driver inventory, binaries and symbol UUIDs. |
-| `doctor` | Local settings, previous app, installed tools and Developer ID identity. It neither signs nor submits. |
+| `doctor` | Local settings, release metadata, installed tools and Developer ID identity. It neither signs nor submits. |
 
 Use the [Mac toolchain](README.md#build) and Python 3.14+. Install `cargo-audit` with `cargo install cargo-audit --locked` or keep a verified executable under `~/Library/Developer/Cartello Releases/Tools/bin/`. The native checks require the internal comparison driver, SPIR-V tools and Vulkan validation layers. Run graphics checks in a logged-in desktop session. Test data is synthetic. Local manifests and measurements stay in fresh `target/lab/native-*` folders. Keep private game tests separate.
 
@@ -41,20 +41,19 @@ Use a trusted Apple silicon Mac for distribution. Review source before running i
 
 1. Install a Developer ID Application certificate and its private key in Keychain. Use `security find-identity -v -p codesigning` to confirm the selector. Configure an existing [App Store Connect CLI](https://asccli.sh) profile for Apple notarization or a [notarytool Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for that team. Install and authenticate the GitHub CLI for drafts.
 2. Recover the original Sparkle key for `io.github.powerbeef.cartello.updates` on replacement hardware. Only when establishing the very first signing identity, run `python3 -B macOS/Dependencies/sparkle.py setup`. Compare the public key with `SUPublicEDKey` in the previous release. Keep encrypted backups of both private keys under the release owner’s control. Losing the Sparkle key can require a manual reinstall. See [Sparkle’s key guidance](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures).
-3. Keep these local defaults in `~/Library/Developer/Cartello Releases/config.json`, owned by the current user with mode `600`. Use an absolute reference path. Store selectors and the public key only. Never put passwords, tokens, private keys or credentials in the checkout, logs or chat.
+3. Keep these local defaults in `~/Library/Developer/Cartello Releases/config.json`, owned by the current user with mode `600`. Store selectors and the public key only. Never put passwords, tokens, private keys or credentials in the checkout, logs or chat.
 
 ```json
 {
   "SIGN_IDENTITY": "<Developer ID certificate fingerprint>",
   "CARTELLO_ASC_PROFILE": "<existing profile name>",
-  "CARTELLO_SPARKLE_PUBLIC_KEY": "<public key from the previous release>",
-  "CARTELLO_PREVIOUS_APP": "/absolute/path/to/v1.0.0/3/Compatibility/Cartello.app"
+  "CARTELLO_SPARKLE_PUBLIC_KEY": "<approved Sparkle public key>"
 }
 ```
 
 For notarytool, replace `CARTELLO_ASC_PROFILE` with `CARTELLO_NOTARY_PROFILE`. Shell values take precedence. Only `doctor`, `qualify` and `distribute` load these defaults. Run `python3 -B macOS/Dependencies/release.py doctor` to check this machine. The Keychain and Apple service are verified during distribution.
 
-The previous app is the archived **pre-signing** public build. The state fixture starts its player directly. The distributed player inherits its sandbox from the library and needs that parent at launch. Keep the reference private. For a real upgrade test, install the prior signed download on a separate Mac.
+[Release metadata](Dependencies/release-floor.json) records the last public version, build and SHA-256 of the approved base64 public key. Verify these against the public distribution. Both numbers must increase. The updater installation check is separate from emulator behavior. Release tooling ignores the retired local app path.
 
 ## Prepare a candidate
 
@@ -66,7 +65,7 @@ The previous app is the archived **pre-signing** public build. The state fixture
 python3 -B macOS/Dependencies/release.py qualify --tag "$TAG" --build "$BUILD"
 ```
 
-Qualification runs all normal checks and the 4 MiB and 8 MiB cross-version save tests. Use `--previous /absolute/path/to/Cartello.app` to override the stored reference. The generated source ZIP includes pinned submodule contents and a revision manifest. Rebuild a clean extraction and compare public features and notices. GitHub’s automatic source archives omit submodule contents.
+Qualification includes the current public player and both immutable save fixtures. The generated source ZIP includes pinned submodule contents and a revision manifest. Rebuild a clean extraction and compare public features and notices. GitHub’s automatic source archives omit submodule contents.
 
 ## Sign and verify
 
@@ -90,7 +89,7 @@ python3 -B macOS/Dependencies/release.py draft --tag "$TAG" --build "$BUILD"
 
 The command checks the remote tag and uploads only the verified Mac ZIP, source ZIP, `appcast.xml` and their three SHA-256 files from the private `Distribution` folder. It downloads the draft and compares all six files with the signed release record. A failure leaves the draft unpublished.
 
-Review the notes, test the downloaded bytes and approve publication separately. Marking a stable release **Latest** exposes the [signed update feed](https://github.com/PowerBeef/Cartello/releases/latest/download/appcast.xml). After verifying the public download, point `CARTELLO_PREVIOUS_APP` at that build’s private `Compatibility/Cartello.app` for the next release. Never replace an existing signed asset.
+Review the notes, test the downloaded bytes and approve publication separately. Marking a stable release **Latest** exposes the [signed update feed](https://github.com/PowerBeef/Cartello/releases/latest/download/appcast.xml). After verifying a public release, advance the reviewed metadata for the next cycle. Never replace an existing signed asset.
 
 ## Acceptance record
 
@@ -101,10 +100,10 @@ For every row record the tag, build, macOS version, Mac model, result and steps.
 | Download | Recheck the three SHA-256 files against the downloaded draft. On a second Mac, verify the quarantined app with the commands below. Launch from Applications online and offline. |
 | Software Update | Run `python3 -B macOS/Tests/updates.py` for signed discovery, a current version, an altered feed and a wrong-app feed. Check reminders, skip, cancellation, download, install and relaunch on a test Mac with a prior signed build. Verify no interruption during play and no replacement of portable saves. |
 | Access and upgrades | Fresh account, previous Cartello and Gopher64 Metal data, broken permissions, disconnected and reconnected external disk, renamed games, folder imports, ZIP and 7Z, manual cover, favorites and profiles. Confirm no cover request before opt-in. |
-| Saves | Run [save reliability](Tests/save_reliability.py) and [cross-version saves](Tests/save_compatibility.py). Check pending writes on pause and exit, rewind, fast save/load, all slots, EEPROM, SRAM, FlashRAM, Controller Paks and 4 MiB and 8 MiB interchange. Keep the opaque achievement payload byte-for-byte. Test a read-only destination. Use the [disposable disk image](Tests/volume_loss.py) for low space and disconnection during play. Record physical media tests separately. |
+| Saves | Run [save reliability](Tests/save_reliability.py) and [format fixtures](Tests/save_compatibility.py). Check pending writes on pause and exit, rewind, fast save/load, all slots, EEPROM, SRAM, FlashRAM, Controller Paks and 4 MiB and 8 MiB interchange. Keep the opaque achievement payload byte-for-byte. Test a read-only destination. Use the [disposable disk image](Tests/volume_loss.py) for low space and disconnection during play. Record physical media tests separately. |
 | Hardware | Early and recent Apple silicon, minimum and current macOS 27 updates, low memory, sleep/wake, unplugging an external display, fullscreen and audio device changes. |
 | Controllers | Physical NSO N64, Xbox, PlayStation, Switch and 8BitDo devices where available. Check C and Z, rumble, reconnect, focus loss, duplicate pads, four ports, keyboard reservation and profile changes. Record devices individually. |
-| Gameplay | Compare local, identical input replays for the Ocarina opening, Indiana Jones pauses, Quake II, StarCraft 64, World Driver Championship, PAL and Expansion Pak. Record stalls, audio starvation, CPU time and peak memory separately from image checks. Run the local `endurance` command for sustained synthetic tests. Never upload private replays. |
+| Gameplay | Use [pinned ares only](Development.md#game-behavior-with-ares) for fresh private cold boots. Cover startup, first control, streaming, audio and framebuffer stress, PAL and Expansion Pak configurations. Include independent held-out inputs. Record stalls, audio starvation, CPU time and peak memory separately from image checks. Run the local `endurance` command for sustained synthetic tests. Never upload private replays. |
 | Accessibility | Use only the keyboard, then VoiceOver. Check focus, game actions, favorites, settings and remapping, increased contrast, Reduce Motion, long titles and localized dates at Larger Text and More Space on short, tall and ultrawide screens. |
 
 ```sh

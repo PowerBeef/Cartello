@@ -86,6 +86,34 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, _mask: u
     device::si::io_write(device);
 }
 
+// Price a packet before sampling it. Use the same byte clock and
+// disconnected-port timeout as the PIF handlers. Commit replies only
+// once, when the first input beat is granted.
+#[cfg(cartello_native)]
+pub fn exchange_cycles(pif: &Pif) -> u64 {
+    let mut cycles = JOYBUS_READ_BASE;
+    for channel in &pif.channels {
+        let Some(i) = channel.header else { continue };
+        let [tx, rx, ..] = &pif.ram[i..PIF_COMMAND] else {
+            continue;
+        };
+        let (out, incoming) = packet_lengths(*tx, *rx);
+        if out == 0
+            || tx & (JOYBUS_TX_SKIP | JOYBUS_TX_RESET) != 0
+            || i + 2 + out + incoming > PIF_COMMAND
+        {
+            continue;
+        }
+        cycles += JOYBUS_CHANNEL_SETUP + out as u64 * JOYBUS_BYTE;
+        cycles += if channel.process.is_some() {
+            incoming as u64 * JOYBUS_BYTE
+        } else {
+            JOYBUS_REPLY_TIMEOUT
+        };
+    }
+    cycles
+}
+
 pub fn update_pif_ram(device: &mut device::Device) -> u64 {
     let mut cycles = JOYBUS_READ_BASE;
     let mut pak_switch_port = None;

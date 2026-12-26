@@ -78,6 +78,13 @@ pub fn trigger_event(device: &mut device::Device) {
     let next_event_name = device.cpu.next_event;
     device.cpu.events[next_event_name].enabled = false;
 
+    #[cfg(cartello_native)]
+    if next_event_name == EVENT_TYPE_SPDMA && device.native.bus.has_cpu_work() {
+        crate::native::bus::observe_at(
+            device,
+            device.cpu.events[next_event_name].count * device::bus::CPU,
+        );
+    }
     let handler = get_event_handler(next_event_name);
     device.cpu.cop0.is_event = true;
     handler(device);

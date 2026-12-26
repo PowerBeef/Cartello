@@ -26,6 +26,8 @@ use std::io::Read;
 mod neon;
 
 pub mod ai;
+#[cfg(any(test, cartello_native))]
+pub mod bus;
 pub mod cache;
 pub mod cart;
 pub mod controller;
@@ -180,7 +182,7 @@ fn set_rng() -> rand::rngs::Xoshiro256PlusPlus {
     rand::rngs::Xoshiro256PlusPlus::try_from_rng(&mut rand::rngs::SysRng).unwrap()
 }
 
-fn init_rng_rtc(device: &mut Device, fixed_rng_seed: Option<u64>) {
+pub(crate) fn init_rng_rtc(device: &mut Device, fixed_rng_seed: Option<u64>) {
     let rng_seed = fixed_rng_seed.unwrap_or_else(|| set_rng().next_u64());
     #[cfg(feature = "netplay")]
     let mut rng_seed = rng_seed;
@@ -348,6 +350,9 @@ fn bounded_inputs_reject_bad_lengths_and_accept_mixed_case() {
 
 #[derive(serde::Serialize, serde_derive::Deserialize)]
 pub struct Device {
+    #[cfg(cartello_native)]
+    #[serde(skip)]
+    pub native: Box<crate::native::Session>,
     #[cfg(feature = "netplay")]
     #[serde(skip)]
     pub netplay: Option<netplay::Netplay>,
@@ -425,6 +430,8 @@ impl Device {
 
     pub fn new(with_ui: bool) -> Box<Device> {
         Box::new(Device {
+            #[cfg(cartello_native)]
+            native: Box::default(),
             #[cfg(feature = "netplay")]
             netplay: None,
             bk2_playback: None,
@@ -447,10 +454,9 @@ impl Device {
                     is_event: false,
                     instrs: [cop0::reserved; 32],
                     instrs2: [cop0::reserved; 64],
-                    tlb_lut_w: rustc_hash::FxHashMap::default(),
-                    tlb_lut_r: rustc_hash::FxHashMap::default(),
-                    tlb_cache_r: tlb::TlbCache::default(),
-                    tlb_cache_w: tlb::TlbCache::default(),
+                    tlb_lut_w: tlb::LegacyMap::default(),
+                    tlb_lut_r: tlb::LegacyMap::default(),
+                    translations: tlb::Translations::default(),
                     tlb_entries: [tlb::TlbEntry {
                         mask: 0,
                         vpn2: 0,
@@ -550,7 +556,6 @@ impl Device {
             },
             memory: memory::Memory {
                 writes: memory::WriteBuffer::default(),
-                fast_read: [unmapped::read_mem_fast; 0x2000],
                 memory_map_read: [unmapped::read_mem; 0x2000],
                 memory_map_write: [unmapped::write_mem; 0x2000],
                 icache: [cache::ICache {

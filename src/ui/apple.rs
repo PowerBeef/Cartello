@@ -60,6 +60,7 @@ pub fn send_event(code: i32) {
 /// # Safety
 /// Only call synchronously from the player's main-thread command callback.
 /// The receiver must copy the borrowed RGBA data before returning.
+#[cfg(not(cartello_native))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cartello_capture(
     receive: Option<unsafe extern "C" fn(*const u8, u32, u32)>,
@@ -140,6 +141,7 @@ pub fn driver_files(driver: u32) -> Option<(&'static str, &'static str)> {
 /// # Safety
 /// The Swift helper passes two NUL-terminated UTF-8 strings and three callbacks
 /// valid until this function returns. Called once, on the main thread.
+#[cfg(not(cartello_native))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cartello_play_v3(
     path: *const c_char,

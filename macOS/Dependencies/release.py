@@ -1,5 +1,6 @@
 """Local qualification and explicit Developer ID distribution for a reviewed tag."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,7 +36,10 @@ def load_settings():
             and CONFIG.stat().st_mode & 0o077 == 0, "Use a private, owner-only release config (chmod 600)")
     settings = json.loads(CONFIG.read_text())
     profiles = {"CARTELLO_NOTARY_PROFILE", "CARTELLO_ASC_PROFILE"}
-    allowed = profiles | {"CARTELLO_SPARKLE_PUBLIC_KEY", "CARTELLO_PREVIOUS_APP", "SIGN_IDENTITY"}
+    # Ignore the retired path in existing private configs. Never inspect or execute that bundle.
+    if isinstance(settings, dict):
+        settings.pop("CARTELLO_PREVIOUS_APP", None)
+    allowed = profiles | {"CARTELLO_SPARKLE_PUBLIC_KEY", "SIGN_IDENTITY"}
     require(isinstance(settings, dict) and set(settings) <= allowed and
             all(isinstance(v, str) and v.strip() for v in settings.values()), "Invalid release configuration")
     # A shell override selects a provider, even if the stored default uses the other one.
@@ -46,16 +50,16 @@ def load_settings():
         os.environ.setdefault(name, value)
 
 
-def previous_app(path=None):
-    previous = path or Path(os.getenv("CARTELLO_PREVIOUS_APP", ""))
-    require(previous.is_absolute() and previous.is_dir() and not previous.resolve().is_relative_to(TARGET.resolve()),
-            "Supply a trusted pre-signing reference outside target via --previous or CARTELLO_PREVIOUS_APP")
-    command("codesign", "--verify", "--deep", "--strict", previous)
-    info = plistlib.loads((previous / "Contents/Info.plist").read_bytes())
-    require(info["CFBundleIdentifier"] == sparkle.IDENTIFIER, "Expected a public Cartello reference")
-    require(info.get("SUPublicEDKey") == sparkle.validate_key(os.getenv("CARTELLO_SPARKLE_PUBLIC_KEY")),
-            "Previous app uses a different update key")
-    return previous
+def release_floor():
+    """Use reviewed metadata only. Keep version and key continuity independent of player tests."""
+    key = sparkle.validate_key(os.getenv("CARTELLO_SPARKLE_PUBLIC_KEY"))
+    metadata = json.loads((Path(__file__).with_name("release-floor.json")).read_text())
+    require(isinstance(metadata, dict) and set(metadata) == {"version", "build", "key_sha256"}
+            and isinstance(metadata["version"], str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", metadata["version"])
+            and type(metadata["build"]) is int and metadata["build"] > 0, "Invalid release metadata")
+    require(hashlib.sha256(key.encode("ascii")).hexdigest() == metadata["key_sha256"],
+            "Update key does not match the approved public key")
+    return metadata
 
 
 def signing_settings():
@@ -69,7 +73,7 @@ def signing_settings():
 
 def doctor():
     checks.mac_environment()
-    previous = previous_app()
+    release_floor()
     identity, _, asc = signing_settings()
     matches = [line for line in output("security", "find-identity", "-v", "-p", "codesigning").splitlines()
                if "Developer ID Application:" in line and identity in line]
@@ -79,7 +83,7 @@ def doctor():
     if not asc:
         output("xcrun", "--find", "notarytool")
     print(output(checks.audit_tool(), "audit", "--version"))
-    print("Local release settings, reference", previous.name, "and Developer ID found.")
+    print("Local release settings, update key and Developer ID found.")
     print("Key access and Apple submission are checked during distribution.")
 
 
@@ -165,27 +169,30 @@ def source_archive():
     SOURCE.with_suffix(".zip.sha256").write_text(fingerprint(SOURCE) + "  " + SOURCE.name + "\n")
 
 
-def local_native(graphical, previous=None):
+def local_native(graphical):
     checks.native_build()
     verify_build()
     if graphical:
-        checks.graphics(previous)
+        checks.graphics()
 
 
-def qualify(previous, tag, build):
+def check_sequence(build):
+    floor = release_floor()
+    require(int(build) > floor["build"], "Increase the release build number")
+    require(tuple(map(int, version().split("."))) > tuple(map(int, floor["version"].split("."))),
+            "Increase the release version")
+
+
+def qualify(tag, build):
     check_tag(tag, build)
-    previous = previous_app(previous)
-    info = plistlib.loads((previous / "Contents/Info.plist").read_bytes())
-    require(int(build) > int(info["CFBundleVersion"]), "Increase the build number from the prior release")
-    require(tuple(map(int, version().split("."))) > tuple(map(int, info["CFBundleShortVersionString"].split("."))),
-            "Increase the version from the prior release")
+    check_sequence(build)
     require(not (checks.HOME / tag / build).exists(), "Use a fresh release build number")
     os.environ["CARTELLO_BUILD_NUMBER"] = build
     checks.mac_environment()
     checks.portable()
     rustsec = checks.rustsec()
     checks.build()
-    local_native(True, previous)
+    local_native(True)
     check_tag(tag, build)
     evidence = verify_build(build)
     source_archive()
@@ -233,6 +240,7 @@ def distribute(tag, build):
     saved = json.loads(EVIDENCE.read_text())
     initial = saved.pop("rustsec", None)
     require(evidence == saved and initial, "Qualify this exact candidate first")
+    check_sequence(build)
     identity, profile, asc_profile = signing_settings()
     private = checks.HOME / tag / build
     require(not private.exists(), "Use a fresh release build number")
@@ -246,11 +254,6 @@ def distribute(tag, build):
         sparkle.prepare(Path(temp))
         sparkle.check_signer(Path(temp), info)
     private.mkdir(mode=0o700, parents=True, exist_ok=False)
-    # Direct state tests need the developer player. A signed child inherits the library sandbox.
-    reference = private / "Compatibility" / APP.name
-    reference.parent.mkdir(mode=0o700)
-    command("ditto", APP, reference)
-    command("codesign", "--verify", "--deep", "--strict", reference)
     (private / "rustsec.json").write_text(json.dumps(fresh, indent=2) + "\n")
     shutil.copyfile(EVIDENCE, private / EVIDENCE.name)
     for uuid in evidence["symbols"].values():
@@ -343,7 +346,7 @@ def main():
         "audit": "Refresh RustSec and check both lockfiles",
         "native": "Build both variants, check the public archive and run synthetic graphics tests",
         "all": "Run portable, audit, build and native checks locally",
-        "endurance": "Measure pacing and 108,000 fields per driver using the existing internal build",
+        "endurance": "Measure pacing and 108,000 candidate fields using the existing internal build",
         "check": "Verify the existing public app and symbols",
         "doctor": "Check local release settings and installed tools without signing",
         "qualify": "Test a clean release tag, including save compatibility",
@@ -354,8 +357,6 @@ def main():
         if action in ("qualify", "distribute", "draft"):
             options.add_argument("--tag", required=True)
             options.add_argument("--build", required=True)
-        if action == "qualify":
-            options.add_argument("--previous", type=Path)
         if action == "native":
             options.add_argument("--no-graphics", action="store_true", help="Skip desktop tests")
     args = parser.parse_args()
@@ -369,7 +370,7 @@ def main():
     elif op == "check":
         print(json.dumps(verify_build(), indent=2))
     elif op == "qualify":
-        qualify(args.previous, args.tag, args.build)
+        qualify(args.tag, args.build)
     elif op == "distribute":
         distribute(args.tag, args.build)
     elif op == "draft":

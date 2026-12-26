@@ -21,6 +21,10 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u3
         let length = (value & mask) as usize;
         if let Some(bytes) = device.cart.is_viewer_buffer.get(0x20..0x20 + length) {
             output(bytes);
+            #[cfg(cartello_native)]
+            if device.native.end_of_assertions(bytes) {
+                device.cpu.running = false;
+            }
         }
     } else {
         let mut data = u32::from_be_bytes(

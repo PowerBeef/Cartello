@@ -143,19 +143,18 @@ def test(name, *args):
     python(f"macOS/Tests/{name}.py", *args)
 
 
-def graphics(previous=None):
+def graphics():
     for case in ("updates", "invalid_inputs", "sandbox_access", "cheats", "save_reliability", "smoke"):
         test(case)
     test("smoke", "--internal", "--app", "target/internal/Cartello.app")
-    if previous:
-        test("save_compatibility", "--previous", previous)
+    test("save_compatibility")
     test("qualification")
     test("qualification", "--only", "isolation", "--app", "target/Cartello.app")
     for mode in ("validation", "metal"):
         test("qualification", "--only", mode)
     sample = results() / "synthetic.jsonl"
     test("graphics", "--fields", "180", "--output", sample)
-    test("compare", sample)
+    test("compare", "check-images", sample)
 
 
 def endurance():

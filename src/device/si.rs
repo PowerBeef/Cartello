@@ -48,6 +48,33 @@ fn randomize_interrupt_time(rng: &mut rand::rngs::Xoshiro256PlusPlus) -> u64 {
 }
 
 fn start_transfer(device: &mut device::Device, transfer: Transfer, cycles: u64, io_status: u32) {
+    #[cfg(cartello_native)]
+    let cycles = cycles.max(12);
+    #[cfg(cartello_native)]
+    crate::native::bus::cancel_io(device, crate::native::bus::Client::Serial);
+    #[cfg(cartello_native)]
+    if matches!(transfer, Transfer::Read(_) | Transfer::Write) && io_status == 0 {
+        use crate::native::bus::{Client, request};
+        // The outbound snapshot is taken at issue. The inbound reply
+        // reaches memory over the final eight RI grants.
+        if let Transfer::Read(addr) = transfer {
+            crate::native::bus::reply(device, addr);
+        }
+        let width = 12;
+        let end = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]
+            + if matches!(transfer, Transfer::Read(_)) {
+                cycles
+            } else {
+                width
+            };
+        request(
+            device,
+            Client::Serial,
+            end,
+            width,
+            device::pif::PIF_RAM_SIZE as u64,
+        );
+    }
     device.si.transfer = Some(transfer);
     device.si.regs[SI_STATUS_REG] |= SI_STATUS_DMA_BUSY | io_status;
     device::events::create_event(device, device::events::EVENT_TYPE_SI, cycles);
@@ -58,13 +85,29 @@ fn dram_addr(device: &device::Device) -> usize {
 }
 
 fn dma_read(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    crate::native::edges::event(device, 16, "SI", 1, 0, 0);
     let addr = dram_addr(device);
+    #[cfg(cartello_native)]
+    if device.native.lines.is_some() {
+        device
+            .native
+            .serial_event(device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG], true);
+        let cycles =
+            device::pif::exchange_cycles(&device.pif) + randomize_interrupt_time(&mut device.rng);
+        start_transfer(device, Transfer::Read(addr), cycles, 0);
+        return;
+    }
     let cycles = device::pif::update_pif_ram(device) + randomize_interrupt_time(&mut device.rng);
     start_transfer(device, Transfer::Read(addr), cycles, 0);
 }
 
 fn dma_write(device: &mut device::Device, pif_addr: u32) {
+    #[cfg(cartello_native)]
+    crate::native::edges::event(device, 16, "SI", 4, 0, 0);
     let addr = dram_addr(device);
+    #[cfg(cartello_native)]
+    crate::native::access(device, addr, device::pif::PIF_RAM_SIZE);
     let (transfer, cycles) = if let Some((source_offset, ram)) =
         device::pif::dma_write_target(&mut device.pif, pif_addr)
     {
@@ -114,6 +157,8 @@ fn copy_rdram_to_pif(rdram: &[u8], addr: usize, ram: &mut [u8]) {
 }
 
 fn copy_pif_to_rdram(device: &mut device::Device, addr: usize) {
+    #[cfg(cartello_native)]
+    crate::native::access(device, addr, device::pif::PIF_RAM_SIZE);
     ui::video::check_rdram_write(addr as u32, device::pif::PIF_RAM_SIZE as u32);
     let (words, _) = device.pif.ram.as_chunks::<4>();
     for (i, word) in words.iter().enumerate() {
@@ -122,15 +167,27 @@ fn copy_pif_to_rdram(device: &mut device::Device, addr: usize) {
             dst.copy_from_slice(&u32::from_be_bytes(*word).to_ne_bytes());
         }
     }
+    #[cfg(cartello_native)]
+    crate::native::store_span(device, addr, device::pif::PIF_RAM_SIZE);
 }
 
 pub fn dma_event(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    if !crate::native::bus::complete_io(
+        device,
+        crate::native::bus::Client::Serial,
+        device::events::EVENT_TYPE_SI,
+    ) {
+        return;
+    }
     match device
         .si
         .transfer
         .take()
         .expect("SI event without a transfer")
     {
+        #[cfg(cartello_native)]
+        Transfer::Read(_) if device.native.bus.reply.take().is_some() => {}
         Transfer::Read(addr) => copy_pif_to_rdram(device, addr),
         Transfer::Write => device::pif::process_ram(device),
         Transfer::WriteRom => {}

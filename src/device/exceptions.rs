@@ -12,6 +12,9 @@ pub fn check_after_transfer(device: &mut device::Device) {
 }
 
 fn check_interrupts(device: &mut device::Device, delay: u64) {
+    // Cause.IP reflects the external line even with IE clear, EXL or ERL
+    // set. Status gates delivery of an exception, not observation of IP.
+    device::mi::refresh_line(device);
     if (device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG]
         & (device::cop0::COP0_STATUS_IE
             | device::cop0::COP0_STATUS_EXL
@@ -20,10 +23,6 @@ fn check_interrupts(device: &mut device::Device, delay: u64) {
     {
         // interrupts disabled globally, or error/exception is already set
         return;
-    }
-
-    if device.mi.regs[device::mi::MI_INTR_REG] & device.mi.regs[device::mi::MI_INTR_MASK_REG] != 0 {
-        device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] |= device::cop0::COP0_CAUSE_IP2;
     }
 
     if (device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG]
@@ -105,7 +104,9 @@ pub fn address_error(
     access: device::memory::AccessType,
 ) {
     let cause = match access {
-        device::memory::AccessType::Read => device::cop0::COP0_CAUSE_EXCCODE_ADEL,
+        device::memory::AccessType::Fetch | device::memory::AccessType::Read => {
+            device::cop0::COP0_CAUSE_EXCCODE_ADEL
+        }
         device::memory::AccessType::Write => device::cop0::COP0_CAUSE_EXCCODE_ADES,
     };
     set_exception_cause(device, cause);
@@ -136,7 +137,9 @@ pub fn tlb_exception(
     };
     let cause = match (fault, access) {
         (TlbFault::Modification, _) => device::cop0::COP0_CAUSE_EXCCODE_MOD,
-        (_, device::memory::AccessType::Read) => device::cop0::COP0_CAUSE_EXCCODE_TLBL,
+        (_, device::memory::AccessType::Fetch | device::memory::AccessType::Read) => {
+            device::cop0::COP0_CAUSE_EXCCODE_TLBL
+        }
         (_, device::memory::AccessType::Write) => device::cop0::COP0_CAUSE_EXCCODE_TLBS,
     };
     set_exception_cause(device, cause);
@@ -198,6 +201,30 @@ enum FaultStage {
 }
 
 fn exception_general(device: &mut device::Device, vector_offset: u32, stage: FaultStage) {
+    #[cfg(cartello_native)]
+    crate::native::edges::event(
+        device,
+        1,
+        "EXC",
+        ((device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] >> 2) & 31) as u32,
+        device.cpu.pc as u32,
+        ((device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG] >> 1) & 1) as u32,
+    );
+    #[cfg(cartello_native)]
+    if matches!(
+        (device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] >> 2) & 31,
+        1..=5
+    ) {
+        let va = device.cpu.cop0.regs[device::cop0::COP0_BADVADDR_REG];
+        crate::native::edges::event(
+            device,
+            1,
+            "VADDR",
+            va as u32,
+            (va >> 32) as u32,
+            device.cpu.pc as u32,
+        );
+    }
     if device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG] & device::cop0::COP0_STATUS_EXL == 0 {
         device.cpu.cop0.regs[device::cop0::COP0_EPC_REG] = device.cpu.pc;
         if device::cpu::in_delay_slot(device) {
@@ -222,7 +249,12 @@ fn exception_general(device: &mut device::Device, vector_offset: u32, stage: Fau
 
     device.cpu.interlock = device::cpu::Interlock::default();
     device.cpu.fetch = Default::default();
-    device.cpu.branch_state.state = device::cpu::State::Exception;
+    // A synchronous fault must suppress the faulting instruction's PC
+    // advance. An interrupt runs between instructions, after that advance.
+    device.cpu.branch_state.state = match stage {
+        FaultStage::Interrupt => device::cpu::State::Step,
+        FaultStage::Decode | FaultStage::Execute => device::cpu::State::Exception,
+    };
 
     device::cop0::add_cycles(device, stage as u64);
 }

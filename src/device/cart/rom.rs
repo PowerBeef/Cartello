@@ -22,15 +22,6 @@ fn read_cart_word(device: &device::Device, address: usize) -> u32 {
     }))
 }
 
-pub fn read_mem_fast(
-    device: &device::Device,
-    address: u64,
-    _access_size: device::memory::AccessSize,
-) -> u32 {
-    let masked_address = address as usize & CART_MASK;
-    read_cart_word(device, masked_address)
-}
-
 pub fn read_mem(
     device: &mut device::Device,
     address: u64,
@@ -71,10 +62,7 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u3
     }
     device.cart.latch = value;
 
-    device.pi.regs[device::pi::PI_STATUS_REG] |= device::pi::PI_STATUS_IO_BUSY;
-
-    let cycles = device::pi::calculate_cycles(device, 1, 4);
-    device::events::create_event(device, device::events::EVENT_TYPE_PI, cycles);
+    device::pi::start_io(device, 1);
 }
 
 pub fn dma_read(
@@ -112,6 +100,18 @@ pub fn copy_to_rdram(
 ) {
     dram_addr &= device::rdram::RDRAM_MASK as u32;
     cart_addr &= CART_MASK as u32;
+    #[cfg(cartello_native)]
+    device
+        .native
+        .bus
+        .traffic
+        .rom
+        .stage(cart_addr, dram_addr, length);
+    #[cfg(not(cartello_native))]
+    copy_span(device, cart_addr, dram_addr, length);
+}
+
+pub fn copy_span(device: &mut device::Device, cart_addr: u32, dram_addr: u32, length: u32) {
     let mut i = dram_addr;
     let mut j = cart_addr;
     while i < dram_addr + length {

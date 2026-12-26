@@ -22,8 +22,9 @@ const MM_IS_VIEWER: usize = 0x13ff0000;
 pub const MM_SC64_BUFFER: usize = 0x1ffe0000;
 const MM_SC64_REGS: usize = 0x1fff0000;
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum AccessType {
+    Fetch,
     Write,
     Read,
 }
@@ -42,8 +43,6 @@ pub enum AccessSize {
 pub struct Memory {
     #[serde(skip)]
     pub(super) writes: WriteBuffer,
-    #[serde(skip, default = "savestates::default_memory_read_fast")]
-    pub fast_read: [fn(&device::Device, u64, AccessSize) -> u32; 0x2000], // fast_read is used for lookups that try to detect idle loops
     #[serde(skip, default = "savestates::default_memory_read")]
     pub memory_map_read: [fn(&mut device::Device, u64, AccessSize) -> u32; 0x2000],
     #[serde(skip, default = "savestates::default_memory_write")]
@@ -113,8 +112,8 @@ pub fn translate_aligned<const WIDTH: u64>(
     let status = device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG];
     // Status.RE selects the opposite lane within each 8-byte bus word.
     // Keep the original virtual address for faults, tags and cache indexing.
-    if status & (1 << 25) != 0 && mode(status) == Mode::User && !error {
-        physical ^= 8 - WIDTH;
+    if !error {
+        physical ^= reverse_lanes(status, WIDTH);
     }
     (physical, cached, error)
 }
@@ -130,23 +129,36 @@ pub fn translate_address(
     access_type: AccessType,
 ) -> (u64, Option<u64>, bool) {
     let status = device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG];
-    // The common sign-extended kernel segments bypass the TLB in either mode.
-    if address >> 30 == 0xffff_ffff_8000_0000u64 >> 30 && mode(status) == Mode::Kernel {
-        return (
-            address & BUS_MASK,
-            (address & 0x2000_0000 == 0).then_some(address),
-            false,
-        );
+    match route(status, address) {
+        Route::Direct(physical, cached) => (physical, cached.then_some(address), false),
+        Route::Mapped(va) => {
+            let (physical, cached, error) =
+                device::tlb::get_physical_address(device, va, access_type);
+            (physical, cached.then_some(va), error)
+        }
+        Route::Invalid => {
+            device::exceptions::address_error(device, address, access_type);
+            (0, None, true)
+        }
     }
-    translate_segment(device, status, address, access_type)
 }
 
-fn translate_segment(
-    device: &mut device::Device,
-    status: u64,
-    address: u64,
-    access: AccessType,
-) -> (u64, Option<u64>, bool) {
+enum Route {
+    Direct(u64, bool),
+    Mapped(u64),
+    Invalid,
+}
+
+#[inline(always)]
+fn route(status: u64, address: u64) -> Route {
+    // The common sign-extended kernel segments bypass the TLB in either mode.
+    if address >> 30 == 0xffff_ffff_8000_0000u64 >> 30 && mode(status) == Mode::Kernel {
+        return Route::Direct(address & BUS_MASK, address & 0x2000_0000 == 0);
+    }
+    segment(status, address)
+}
+
+fn segment(status: u64, address: u64) -> Route {
     let privilege = mode(status);
     let kernel = privilege == Mode::Kernel;
     let extended = extended_addressing(status);
@@ -158,7 +170,7 @@ fn translate_segment(
                 if kernel && address & 0x07ff_ffff_0000_0000 == 0 =>
             {
                 let cca = (address >> 59) & 7;
-                return (address & 0xffff_ffff, (cca != 2).then_some(address), false);
+                return Route::Direct(address & 0xffff_ffff, cca != 2);
             }
             0xc000_0000_0000_0000..=0xc000_00ff_7fff_ffff => kernel,
             0xffff_ffff_c000_0000..=0xffff_ffff_dfff_ffff => privilege != Mode::User,
@@ -171,14 +183,79 @@ fn translate_segment(
                 && (0xffff_ffff_c000_0000..=0xffff_ffff_dfff_ffff).contains(&address))
             || (kernel && address >= 0xffff_ffff_e000_0000)
     };
-    if !mapped {
-        device::exceptions::address_error(device, address, access);
-        return (0, None, true);
+    if mapped {
+        Route::Mapped(fault_address(status, address))
+    } else {
+        Route::Invalid
     }
+}
 
-    let address = fault_address(status, address);
-    let (physical, cached, error) = device::tlb::get_physical_address(device, address, access);
-    (physical, cached.then_some(address), error)
+#[inline]
+fn reverse_lanes(status: u64, width: u64) -> u64 {
+    if status & (1 << 25) != 0 && mode(status) == Mode::User {
+        8 - width
+    } else {
+        0
+    }
+}
+
+// A chain may enter a different virtual page only through a warm fetch
+// translation. Never walk the TLB, fill a line or consume prefetch state.
+#[cfg(any(test, cartello_native))]
+#[inline]
+pub(super) fn resident_instruction(d: &device::Device, pc: u64) -> Option<u64> {
+    let status = d.cpu.cop0.regs[device::cop0::COP0_STATUS_REG];
+    if pc & 3 != 0 || reverse_lanes(status, 4) != 0 {
+        return None;
+    }
+    let pa = match route(status, pc) {
+        Route::Direct(pa, true) => pa,
+        Route::Mapped(va) => {
+            let (pa, true) = device::tlb::lookup(d, va, AccessType::Fetch)? else {
+                return None;
+            };
+            pa
+        }
+        _ => return None,
+    } & BUS_MASK;
+    device::cache::icache_hit(d, device::cache::icache_line(pc), pa).then_some(pa)
+}
+
+// A side-effect-free guard for a single naturally aligned cache access.
+// Failure must return to normal issue with the original operands untouched.
+// The physical address retains the pre-bus bits required by LLAddr.
+#[cfg(any(test, cartello_native))]
+#[inline]
+pub fn resident_data(
+    device: &device::Device,
+    address: u64,
+    width: u64,
+    access: AccessType,
+) -> Option<(usize, u64, bool)> {
+    if !matches!(width, 1 | 2 | 4 | 8) || address & (width - 1) != 0 || access == AccessType::Fetch
+    {
+        return None;
+    }
+    let status = device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG];
+    let (physical, mapped) = match route(status, address) {
+        Route::Direct(pa, true) => (pa, false),
+        Route::Mapped(va) => {
+            let (pa, true) = device::tlb::lookup(device, va, access)? else {
+                return None;
+            };
+            (pa, true)
+        }
+        _ => return None,
+    };
+    let physical = physical ^ reverse_lanes(status, width);
+    let bus = physical & BUS_MASK;
+    let index = device::cache::dcache_line(address);
+    #[cfg(cartello_native)]
+    if device.native.bus.locked(index) {
+        return None;
+    }
+    (bus < u64::from(device.rdram.size) && device::cache::dcache_hit(device, index, bus))
+        .then_some((index, physical, mapped))
 }
 
 // LLAddr observes the translated CPU address before the 29-bit RCP bus.
@@ -210,11 +287,15 @@ impl WriteBuffer {
 
 #[inline]
 pub(super) fn drain_writes(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    crate::native::bus::drain(device);
     let count = &mut device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
     *count = (*count).max(device.memory.writes.ready[3]);
 }
 
 fn buffer_store(device: &mut device::Device, address: u64, beats: u64) {
+    #[cfg(cartello_native)]
+    crate::native::bus::drain(device);
     device::cache::before_write(device, address, true);
     device.memory.writes.enqueue(
         &mut device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG],
@@ -267,6 +348,13 @@ pub fn data_read(
     }
 }
 
+#[cfg(cartello_native)]
+fn postable(d: &device::Device, address: u64, bytes: usize) -> bool {
+    address < MM_RDRAM_REGS as u64
+        && (address as usize & device::rdram::RDRAM_MASK) + bytes <= d.rdram.mem.len()
+        && d.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_MODE == 0
+}
+
 pub fn data_write(
     device: &mut device::Device,
     phys_address: u64,
@@ -279,6 +367,17 @@ pub fn data_write(
         device::cache::dcache_write(device, virt_address, phys_address, value, mask)
     } else {
         if phys_address < MM_RDRAM_REGS as u64 {
+            #[cfg(cartello_native)]
+            if postable(device, phys_address, 4) {
+                return crate::native::bus::post(
+                    device,
+                    phys_address,
+                    value as u64,
+                    mask as u64,
+                    false,
+                    write_cycles(phys_address),
+                );
+            }
             buffer_store(device, phys_address, 1);
         } else {
             // MMIO writes can start DMA. Preserve device ordering.
@@ -318,6 +417,17 @@ pub fn write_doubleword_masked(
     let address = physical & BUS_MASK;
     if cached.is_none() && address < MM_RDRAM_REGS as u64 {
         // One store, even though the RCP accepts two 32-bit beats.
+        #[cfg(cartello_native)]
+        if postable(device, address, 8) {
+            return crate::native::bus::post(
+                device,
+                address,
+                value,
+                mask,
+                true,
+                2 * write_cycles(address),
+            );
+        }
         buffer_store(device, address, 2);
         let write = device.memory.memory_map_write[(address >> 16) as usize];
         write(device, address, (value >> 32) as u32, (mask >> 32) as u32);
@@ -337,14 +447,12 @@ pub fn write_doubleword_masked(
 pub fn init(device: &mut device::Device) {
     for i in 0..0x2000 {
         if (MM_RDRAM_DRAM >> 16..=(MM_RDRAM_DRAM + 0x03EFFFFF) >> 16).contains(&i) {
-            device.memory.fast_read[i] = device::rdram::read_mem_fast;
             device.memory.memory_map_read[i] = device::rdram::read_mem;
             device.memory.memory_map_write[i] = device::rdram::write_mem;
         } else if (MM_RDRAM_REGS >> 16..=(MM_RDRAM_REGS + 0xFFFFF) >> 16).contains(&i) {
             device.memory.memory_map_read[i] = device::rdram::read_regs;
             device.memory.memory_map_write[i] = device::rdram::write_regs;
         } else if (MM_RSP_MEM >> 16..=(MM_RSP_MEM + 0x3FFFF) >> 16).contains(&i) {
-            device.memory.fast_read[i] = device::rsp_interface::read_mem_fast;
             device.memory.memory_map_read[i] = device::rsp_interface::read_mem;
             device.memory.memory_map_write[i] = device::rsp_interface::write_mem;
         } else if i >= MM_RSP_REGS >> 16 && i <= (MM_RSP_REGS + 0xFFFF) >> 16 {
@@ -387,7 +495,6 @@ pub fn init(device: &mut device::Device) {
             device.memory.memory_map_read[i] = device::is_viewer::read_mem;
             device.memory.memory_map_write[i] = device::is_viewer::write_mem;
         } else if (MM_CART_ROM >> 16..=(MM_CART_ROM + 0x0FBFFFFF) >> 16).contains(&i) {
-            device.memory.fast_read[i] = device::cart::rom::read_mem_fast;
             device.memory.memory_map_read[i] = device::cart::rom::read_mem;
             device.memory.memory_map_write[i] = device::cart::rom::write_mem;
         } else if i >= MM_PIF_MEM >> 16 && i <= (MM_PIF_MEM + 0xFFFF) >> 16 {
@@ -415,10 +522,7 @@ fn buffered_doubleword_uses_one_slot_and_survives_count_rebase() {
         data_write(&mut d, 0x200 + 4 * i, 1, u32::MAX, None);
     }
     assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], start);
-    assert_eq!(
-        device::rdram::read_mem_fast(&d, 0x104, AccessSize::Word),
-        0x55667788
-    );
+    assert_eq!(device::rdram::peek_word(&d, 0x104), 0x55667788);
     data_write(&mut d, 0x300, 2, u32::MAX, None);
     assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], start + 24);
     d.memory.writes.rebase(start + 24, 10);

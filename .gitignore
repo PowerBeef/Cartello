@@ -9,7 +9,8 @@ target/
 
 .vscode/settings.json
 
-# User-supplied cartridges and macOS Finder metadata
+# Private research, user-supplied cartridges and Finder metadata
+/Research.local/
 /roms/
 /rom/
 .DS_Store

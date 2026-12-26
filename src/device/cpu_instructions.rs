@@ -48,24 +48,12 @@ fn bits_above_mask<T: Into<u64>>(x: T) -> u64 {
     !bits_below_mask(x)
 }
 
-fn check_idle_loop(device: &mut device::Device, target: u64) {
-    if device.cpu.pc == target
-        && !device::cpu::in_delay_slot(device)
-        && device.memory.fast_read[(device.cpu.pc_phys >> 16) as usize](
-            device,
-            device.cpu.pc_phys + 4,
-            device::memory::AccessSize::Word,
-        ) == 0
-    {
-        device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] = device.cpu.next_event_count
-    }
-}
-
+// Even a self-branch goes through fetch and retirement. Its delay slot
+// can be a cached instruction different from RAM, or fault on a new page.
 pub fn branch(device: &mut device::Device, opcode: u32, taken: bool, likely: bool) {
     use device::cpu::State;
     if taken {
         let target = device::cpu::next_pc(device).wrapping_add(se16(imm(opcode) as i16) << 2);
-        check_idle_loop(device, target);
         device.cpu.branch_state.pc = target;
         device.cpu.branch_state.state = State::Take;
     } else {
@@ -80,7 +68,6 @@ pub fn branch(device: &mut device::Device, opcode: u32, taken: bool, likely: boo
 pub fn j(device: &mut device::Device, opcode: u32) {
     let target =
         device::cpu::next_pc(device) & 0xFFFF_FFFF_F000_0000 | ((opcode & 0x3FFFFFF) << 2) as u64;
-    check_idle_loop(device, target);
     device.cpu.branch_state.state = device::cpu::State::Take;
     device.cpu.branch_state.pc = target
 }
@@ -585,6 +572,10 @@ pub fn cache(device: &mut device::Device, opcode: u32) {
     }
 
     let phys_address = phys_address & device::memory::BUS_MASK;
+    #[cfg(cartello_native)]
+    if rt(opcode) & 1 != 0 {
+        crate::native::bus::drain(device);
+    }
     // Base CACHE cost beyond the issue clock. Dirty writeback and line
     // fills retain their own memory transfer costs.
     let extra = match rt(opcode) {
@@ -1024,20 +1015,51 @@ pub fn dmultu(device: &mut device::Device, opcode: u32) {
 }
 
 pub fn ddiv(device: &mut device::Device, opcode: u32) {
-    if device.cpu.gpr[rt(opcode) as usize] as i64 != 0 {
-        device.cpu.lo = (((device.cpu.gpr[rs(opcode) as usize] as i64) as i128)
-            / (device.cpu.gpr[rt(opcode) as usize] as i64) as i128) as u64;
-        device.cpu.hi = (((device.cpu.gpr[rs(opcode) as usize] as i64) as i128)
-            % (device.cpu.gpr[rt(opcode) as usize] as i64) as i128) as u64;
+    let lhs = device.cpu.gpr[rs(opcode) as usize] as i64;
+    let rhs = device.cpu.gpr[rt(opcode) as usize] as i64;
+    // Native arm64 SDIV and MSUB cover the full signed guest range.
+    // MIN / -1 wraps to MIN with a zero remainder. A zero divisor has
+    // distinct VR4300 results and never reaches the host division.
+    (device.cpu.lo, device.cpu.hi) = if rhs == 0 {
+        (if lhs < 0 { 1 } else { u64::MAX }, lhs as u64)
     } else {
-        if ((device.cpu.gpr[rs(opcode) as usize]) as i64) < 0 {
-            device.cpu.lo = 1
-        } else {
-            device.cpu.lo = u64::MAX
-        }
-        device.cpu.hi = device.cpu.gpr[rs(opcode) as usize]
-    }
+        (lhs.wrapping_div(rhs) as u64, lhs.wrapping_rem(rhs) as u64)
+    };
     device::cop0::add_cycles(device, 68);
+}
+
+#[test]
+fn ddiv_preserves_signed_edges_remainder_and_latency() {
+    use device::cop0::COP0_COUNT_REG;
+    let mut d = device::Device::new(false);
+    let cases = [
+        i64::MIN,
+        i64::MIN + 1,
+        -0x1_0000_0001,
+        -3,
+        -1,
+        0,
+        1,
+        3,
+        0x1_0000_0001,
+        i64::MAX,
+    ];
+    for a in cases {
+        for b in cases {
+            d.cpu.gpr[1] = a as u64;
+            d.cpu.gpr[2] = b as u64;
+            let count = d.cpu.cop0.regs[COP0_COUNT_REG];
+            ddiv(&mut d, (1 << 21) | (2 << 16));
+            let expected = if b == 0 {
+                (if a < 0 { 1 } else { u64::MAX }, a as u64)
+            } else {
+                let (a, b) = (i128::from(a), i128::from(b));
+                ((a / b) as u64, (a % b) as u64)
+            };
+            assert_eq!((d.cpu.lo, d.cpu.hi), expected);
+            assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG] - count, 68);
+        }
+    }
 }
 
 pub fn ddivu(device: &mut device::Device, opcode: u32) {

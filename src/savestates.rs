@@ -55,9 +55,7 @@ where
 }
 
 /// Serialize an `FxHashMap` in sorted-key order so the output is deterministic regardless
-/// of insertion history. Without this, two logically-identical maps (e.g. the TLB lookup
-/// tables after a savestate round-trip) can serialize to different bytes, which would make
-/// the serialized device state — and any hash of it — non-canonical.
+/// of the insertion history of modified cartridge bytes.
 pub fn serialize_sorted_map<S, K, V>(
     map: &rustc_hash::FxHashMap<K, V>,
     serializer: S,
@@ -165,6 +163,9 @@ impl SavestateData {
         ui::storage::decompress_into(&archive, "saves", &mut self.encoded).ok()?;
         self.saves = postcard::from_bytes(&self.encoded).ok()?;
         ui::storage::decompress_into(&archive, "rdp_state", &mut self.rdp_state).ok()?;
+        #[cfg(cartello_native)]
+        crate::native::validate_renderer(&self.rdp_state, self.device.rdram.size)?;
+        #[cfg(not(cartello_native))]
         if self.rdp_state.len() < ui::video::state_size() {
             return None;
         }
@@ -287,6 +288,7 @@ fn capture_state(
     let save_state_slot = device.ui.storage.save_state_slot;
 
     let spare = device.ui.savestate.spare.clone();
+    #[cfg(not(cartello_native))]
     device.ui.storage.writer.enqueue(move |pending| {
         state.encoded.clear();
         let compressed_file = if postcard::to_io(&state.device, &mut state.encoded).is_ok()
@@ -434,6 +436,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, offline: bool
         return false;
     }
 
+    #[cfg(not(cartello_native))]
     ui::video::idle();
 
     device.ui.savestate.last_rewind_saved = state.device.vi.elapsed_time;
@@ -443,6 +446,8 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, offline: bool
     // offline game must not reactivate codes the player has since disabled.
     let active = offline.then(|| std::mem::take(&mut device.cheats));
     device.clone_state(&state.device);
+    // Older players cleared r0 on the next issue, after a possible save.
+    device.cpu.gpr[0] = 0;
     if let Some(active) = active {
         device.cheats = active;
     }
@@ -470,13 +475,20 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, offline: bool
     }
 
     for line_index in 0..512 {
-        for i in 0..8 {
-            device::cache::decode_word(device, line_index, i);
-        }
+        device::cache::decode_line(device, line_index);
     }
 
     device::pif::connect_pif_channels(device);
 
+    #[cfg(cartello_native)]
+    {
+        device.native.restore(&state.rdp_state);
+        // Only the future portion of continuous clients can consume slots.
+        device::vi::refresh_clock(device);
+        device::vi::reserve_video(device);
+        device::ai::reserve_audio(device);
+    }
+    #[cfg(not(cartello_native))]
     ui::video::load_state(device, state.rdp_state.as_ptr(), state.rdp_state.len());
 
     device.ui.savestate.restore_progress(&state.ra_state);
@@ -499,11 +511,6 @@ where
     [device::cop0::reserved; N]
 }
 
-pub fn default_memory_read_fast()
--> [fn(&device::Device, u64, device::memory::AccessSize) -> u32; 0x2000] {
-    [device::unmapped::read_mem_fast; 0x2000]
-}
-
 pub fn default_memory_read()
 -> [fn(&mut device::Device, u64, device::memory::AccessSize) -> u32; 0x2000] {
     [device::unmapped::read_mem; 0x2000]
@@ -523,4 +530,33 @@ fn offline_state_preserves_opaque_achievement_progress() {
         session.capture_progress(&mut buffer);
         assert_eq!(buffer, bytes);
     }
+}
+
+// Synchronous disk boundary for the isolated native worker. Reuse the public
+// slot reader and restore path, including rebuilt caches and PIF connections.
+#[cfg(cartello_native)]
+pub fn native_load(d: &mut device::Device, path: &std::path::Path) -> bool {
+    let mut stage = SavestateData::new();
+    stage.read_slot(path).is_some()
+        && device::events::get_event(&stage.device, device::events::EVENT_TYPE_DP).is_none()
+        && apply_state(d, &stage, true)
+}
+
+#[cfg(cartello_native)]
+pub fn native_save(d: &device::Device, path: &std::path::Path) {
+    use std::io::Write;
+    assert!(can_save(d));
+    let mut progress = Vec::new();
+    d.ui.savestate.capture_progress(&mut progress);
+    let archive = ui::storage::compress_file(&[
+        (&postcard::to_stdvec(d).unwrap(), "device"),
+        (&postcard::to_stdvec(&d.ui.storage.saves).unwrap(), "saves"),
+        (&d.native.renderer(), "rdp_state"),
+        (&progress, "ra_state"),
+    ])
+    .unwrap();
+    std::fs::File::create_new(path)
+        .unwrap()
+        .write_all(&archive)
+        .unwrap();
 }

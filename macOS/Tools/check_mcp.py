@@ -22,7 +22,7 @@ async def check(name, config):
         async def invoke(tool, **args):
             result = await client.call_tool(tool, args)
             text = result.content[0].text if result.content else ''
-            if result.isError or 'Error executing tool' in text:
+            if getattr(result, "is_error", getattr(result, "isError", True)) or 'Error executing tool' in text:
                 raise RuntimeError(text[:300])
             print(tool, text[:140], flush=True)
             return text
@@ -35,8 +35,8 @@ async def check(name, config):
         elif name == 'results':
             await invoke('list_runs')
             if len(sys.argv) > 1:
-                await invoke('compare_runs', run_id=sys.argv[1])
-                await invoke('first_divergence', run_id=sys.argv[1])
+                tool = 'first_divergence' if sys.argv[1].startswith('ares-') else 'compare_runs'
+                await invoke(tool, run_id=sys.argv[1])
             if len(sys.argv) > 2:
                 await invoke('summarize_hitches', run_id=sys.argv[2])
         elif len(sys.argv) > 2:

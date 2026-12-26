@@ -186,10 +186,7 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u3
         write_mem_flash(device, address, value, mask)
     }
 
-    device.pi.regs[device::pi::PI_STATUS_REG] |= device::pi::PI_STATUS_IO_BUSY;
-
-    let cycles = device::pi::calculate_cycles(device, 2, 4);
-    device::events::create_event(device, device::events::EVENT_TYPE_PI, cycles);
+    device::pi::start_io(device, 2);
 }
 
 fn dma_read_sram(device: &mut device::Device, cart_addr: u32, mut dram_addr: u32, length: u32) {
@@ -278,6 +275,12 @@ pub fn dma_write(device: &mut device::Device, cart_addr: u32, dram_addr: u32, le
     } else {
         dma_write_flash(device, cart_addr, dram_addr, length)
     }
+    #[cfg(cartello_native)]
+    crate::native::store_span(
+        device,
+        dram_addr as usize & device::rdram::RDRAM_MASK,
+        length as usize,
+    );
     device::pi::calculate_cycles(device, 2, length)
 }
 

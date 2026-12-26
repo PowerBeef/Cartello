@@ -175,63 +175,75 @@ impl Mfc0Latency {
     }
 }
 
+#[cfg(any(test, cartello_native))]
+pub mod pipeline;
+
+// Shared architectural execution. The caller owns issue timing and
+// decides whether another instruction can use the other unit.
+pub(crate) fn issue(device: &mut device::Device, instruction: Instructions) -> bool {
+    device.rsp.cpu.gpr[0] = 0;
+    device.rsp.cpu.instruction_type = instruction.instruction_type;
+    (instruction.func)(device, instruction.opcode);
+    match device.rsp.cpu.branch_state.state {
+        device::cpu::State::Step => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
+            if device.rsp.cpu.broken {
+                return false;
+            }
+        }
+        device::cpu::State::Take => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
+            device.rsp.cpu.branch_state.state = device::cpu::State::DelaySlotTaken
+        }
+        device::cpu::State::NotTaken => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
+            device.rsp.cpu.branch_state.state = device::cpu::State::DelaySlotNotTaken
+        }
+        device::cpu::State::DelaySlotTaken => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] = device.rsp.cpu.branch_state.pc;
+            device.rsp.cpu.branch_state.state = device::cpu::State::Step;
+            if device.rsp.cpu.broken {
+                return false;
+            }
+        }
+        device::cpu::State::DelaySlotNotTaken => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
+            device.rsp.cpu.branch_state.state = device::cpu::State::Step;
+            if device.rsp.cpu.broken {
+                return false;
+            }
+        }
+        device::cpu::State::Discard => {
+            device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 8;
+            device.rsp.cpu.branch_state.state = device::cpu::State::Step
+        }
+        device::cpu::State::Exception => {
+            device.rsp.cpu.branch_state.state = device::cpu::State::Step
+        }
+        device::cpu::State::TakeAddressError | device::cpu::State::DelaySlotAddressError => {
+            unreachable!() // VR4300-only states
+        }
+    }
+    device.rsp.regs2[device::rsp_interface::SP_PC_REG] &= 0xFFC;
+
+    true
+}
+
+#[cfg(not(cartello_native))]
 pub fn run(device: &mut device::Device) -> u64 {
     device.rsp.cpu.broken = false;
     device.rsp.cpu.cycle_counter = 0;
     let mut latency = Mfc0Latency::default();
     device.rsp.cpu.running = true;
     loop {
-        device.rsp.cpu.gpr[0] = 0; // gpr 0 is read only
-
         let instruction = device.rsp.cpu.instructions
             [(device.rsp.regs2[device::rsp_interface::SP_PC_REG] / 4) as usize];
-        device.rsp.cpu.instruction_type = instruction.instruction_type;
         if instruction.opcode >> 21 == 16 << 5 || device.rsp.cpu.cycle_counter < latency.ready {
             latency.issue(instruction.opcode, &mut device.rsp.cpu.cycle_counter);
         }
-        (instruction.func)(device, instruction.opcode);
-
-        match device.rsp.cpu.branch_state.state {
-            device::cpu::State::Step => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
-                if device.rsp.cpu.broken {
-                    break;
-                }
-            }
-            device::cpu::State::Take => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
-                device.rsp.cpu.branch_state.state = device::cpu::State::DelaySlotTaken
-            }
-            device::cpu::State::NotTaken => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
-                device.rsp.cpu.branch_state.state = device::cpu::State::DelaySlotNotTaken
-            }
-            device::cpu::State::DelaySlotTaken => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] = device.rsp.cpu.branch_state.pc;
-                device.rsp.cpu.branch_state.state = device::cpu::State::Step;
-                if device.rsp.cpu.broken {
-                    break;
-                }
-            }
-            device::cpu::State::DelaySlotNotTaken => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 4;
-                device.rsp.cpu.branch_state.state = device::cpu::State::Step;
-                if device.rsp.cpu.broken {
-                    break;
-                }
-            }
-            device::cpu::State::Discard => {
-                device.rsp.regs2[device::rsp_interface::SP_PC_REG] += 8;
-                device.rsp.cpu.branch_state.state = device::cpu::State::Step
-            }
-            device::cpu::State::Exception => {
-                device.rsp.cpu.branch_state.state = device::cpu::State::Step
-            }
-            device::cpu::State::TakeAddressError | device::cpu::State::DelaySlotAddressError => {
-                unreachable!() // VR4300-only states
-            }
+        if !issue(device, instruction) {
+            break;
         }
-        device.rsp.regs2[device::rsp_interface::SP_PC_REG] &= 0xFFC;
 
         // A second instruction of the same type, or a full SU/VU pair,
         // advances the pipeline by one cycle.

@@ -121,12 +121,13 @@ impl Rdram {
     }
 }
 
-pub fn read_mem_fast(
-    device: &device::Device,
-    address: u64,
-    _access_size: device::memory::AccessSize,
-) -> u32 {
+// Lookahead does not advance guest time. It still needs visibility of
+// RDP stores before the CPU can read the shared backing allocation.
+#[inline]
+pub(super) fn peek_word(device: &device::Device, address: u64) -> u32 {
     let masked_address = address as usize & RDRAM_MASK;
+    #[cfg(not(test))]
+    ui::video::check_rdram_read(masked_address as u32, 4);
     u32::from_ne_bytes(
         device
             .rdram
@@ -138,15 +139,18 @@ pub fn read_mem_fast(
     )
 }
 
-pub fn read_mem(
-    device: &mut device::Device,
+#[inline]
+fn read_cycles(
+    device: &device::Device,
     address: u64,
     access_size: device::memory::AccessSize,
-) -> u32 {
-    // The pinned load-miss sweep measures entire 16-byte refills.
+) -> u64 {
+    // The load sweep constrains first-word latency. Sparse VI grants
+    // alone leave the median unchanged. Retain the measured scanout
+    // and same-bank costs before testing for a contested data slot.
     // Charge turnaround once on the first beat. These are representative
-    // latencies, without random jitter or per-row refresh simulation.
-    let cycles = match access_size {
+    // latencies. The native bus applies refresh and dirty row stalls separately.
+    match access_size {
         device::memory::AccessSize::Word => {
             let same_bank = device.vi.scanout_bank() == Some(address >> 20);
             rdram_cycles_per_word(4) + if same_bank { 3 } else { 0 }
@@ -162,28 +166,163 @@ pub fn read_mem(
         }
         device::memory::AccessSize::Icache => rdram_cycles_per_word(32),
         device::memory::AccessSize::None => unreachable!(),
-    };
-    device::cop0::add_cycles(device, cycles);
-    let masked_address = address as usize & RDRAM_MASK;
+    }
+}
 
-    // Headless unit tests have no RDP timeline to synchronize.
+pub fn read_mem(
+    device: &mut device::Device,
+    address: u64,
+    access_size: device::memory::AccessSize,
+) -> u32 {
+    let latency = read_cycles(device, address, access_size);
+    device::cop0::add_cycles(device, latency);
+    #[cfg(cartello_native)]
+    {
+        use crate::native::{bus, fence};
+        let end = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+        let when = if matches!(access_size, device::memory::AccessSize::Dword) && address & 4 == 0 {
+            device::bus::sysad::<2>(end + latency)[0]
+        } else {
+            device::bus::sysad::<1>(end)[0]
+        };
+        if matches!(access_size, device::memory::AccessSize::Dword) && address & 4 != 0 {
+            bus::observe_at(device, when);
+        } else {
+            let wait = bus::acquire(device, when, address as usize, false) - when;
+            device::cop0::add_cycles(device, wait.div_ceil(device::bus::CPU));
+        }
+        fence(device, address as usize & RDRAM_MASK, 4);
+    }
+    peek_word(device, address)
+}
+
+// Only complete, aligned cache lines in installed RAM can use a single
+// host transfer. Register space, partial ranges and unpopulated memory
+// retain the bus's per-word handlers. The 16 MiB RDRAM mirror is applied
+// to the physical address before indexing the 4 or 8 MiB allocation.
+#[inline]
+fn line_start<const WORDS: usize>(device: &device::Device, address: u64) -> Option<usize> {
+    const { assert!(WORDS == 4 || WORDS == 8) };
+    let start = address as usize & RDRAM_MASK;
+    let bytes = WORDS * 4;
+    (address < device::memory::MM_RDRAM_REGS as u64
+        && start.is_multiple_of(bytes)
+        && start + bytes <= device.rdram.mem.len())
+    .then_some(start)
+}
+
+#[cfg(cartello_native)]
+pub(super) fn data_burst(d: &device::Device, address: u64) -> Option<(usize, u64)> {
+    let start = line_start::<4>(d, address)?;
+    let cycles =
+        read_cycles(d, address, device::memory::AccessSize::Dcache) + 3 * rdram_cycles_per_word(16);
+    Some((start, cycles))
+}
+
+#[inline]
+pub(super) fn read_line<const WORDS: usize>(
+    device: &mut device::Device,
+    address: u64,
+    size: device::memory::AccessSize,
+    _requested: u64,
+) -> Option<[u32; WORDS]> {
+    // Preserve measured whole-line timing, including one D-cache turnaround.
+    let cycles = read_cycles(device, address, size)
+        + (WORDS as u64 - 1) * rdram_cycles_per_word(WORDS as u64 * 4);
+    #[cfg(cartello_native)]
+    {
+        let start = line_start::<WORDS>(device, address)?;
+        device.native.bus.fills += 1;
+        crate::native::fence(device, start, WORDS * 4);
+        let end = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] + cycles;
+        let times = device::bus::sysad::<WORDS>(end);
+        let mut words = [0; WORDS];
+        let mut delay = 0;
+        for (when, i) in times
+            .into_iter()
+            .zip(device::bus::refill_order::<WORDS>(_requested))
+        {
+            if i & 1 == 0 {
+                delay =
+                    crate::native::bus::acquire(device, when + delay, start + i * 4, false) - when;
+            } else {
+                crate::native::bus::observe_at(device, when + delay);
+            }
+            words[i] = peek_word(device, address + i as u64 * 4);
+        }
+        device::cop0::add_cycles(device, cycles + delay.div_ceil(device::bus::CPU));
+        return Some(words);
+    }
+    #[cfg(not(cartello_native))]
+    {
+        let words = peek_line::<WORDS>(device, address)?;
+        device::cop0::add_cycles(device, cycles);
+        Some(words)
+    }
+}
+
+#[inline]
+pub(super) fn peek_line<const WORDS: usize>(
+    device: &device::Device,
+    address: u64,
+) -> Option<[u32; WORDS]> {
+    let start = line_start::<WORDS>(device, address)?;
     #[cfg(not(test))]
-    ui::video::check_rdram_read(masked_address as u32, 4);
+    ui::video::check_rdram_read(start as u32, (WORDS * 4) as u32);
+    let (words, _) = device.rdram.mem[start..start + WORDS * 4].as_chunks::<4>();
+    Some(std::array::from_fn(|i| u32::from_ne_bytes(words[i])))
+}
 
-    u32::from_ne_bytes(
-        device
-            .rdram
-            .mem
-            .get(masked_address..masked_address + 4)
-            .unwrap_or(&[0; 4])
-            .try_into()
-            .unwrap_or_default(),
-    )
+#[inline]
+pub(super) fn write_line<const WORDS: usize>(
+    device: &mut device::Device,
+    address: u64,
+    words: [u32; WORDS],
+) -> bool {
+    let Some(start) = line_start::<WORDS>(device, address) else {
+        return false;
+    };
+    // MI repeat mode consumes the first beat and changes the handler for
+    // subsequent beats, so the bus must dispatch each word in that mode.
+    if device.mi.regs[device::mi::MI_INIT_MODE_REG] & device::mi::MI_INIT_MODE != 0 {
+        return false;
+    }
+    #[cfg(cartello_native)]
+    {
+        device.native.bus.writebacks += 1;
+        crate::native::fence(device, start, WORDS * 4);
+        // The writeback caller has already charged the whole burst.
+        let end = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+        let mut delay = 0;
+        for (i, when) in device::bus::sysad::<WORDS>(end).into_iter().enumerate() {
+            if i & 1 == 0 {
+                delay =
+                    crate::native::bus::acquire(device, when + delay, start + i * 4, true) - when;
+            } else {
+                crate::native::bus::observe_at(device, when + delay);
+            }
+            let at = start + i * 4;
+            device.rdram.mem[at..at + 4].copy_from_slice(&words[i].to_ne_bytes());
+            crate::native::store_word(device, at, words[i], u32::MAX);
+        }
+        device::cop0::add_cycles(device, delay.div_ceil(device::bus::CPU));
+        return true;
+    }
+    #[cfg(not(cartello_native))]
+    {
+        #[cfg(not(test))]
+        ui::video::check_rdram_write(start as u32, (WORDS * 4) as u32);
+        let (dest, _) = device.rdram.mem[start..start + WORDS * 4].as_chunks_mut::<4>();
+        dest.copy_from_slice(&words.map(u32::to_ne_bytes));
+        true
+    }
 }
 
 pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u32) {
     let masked_address = address as usize & RDRAM_MASK;
 
+    #[cfg(cartello_native)]
+    crate::native::access(device, masked_address, 4);
     // Headless unit tests have no RDP timeline to synchronize.
     #[cfg(not(test))]
     ui::video::check_rdram_write(masked_address as u32, 4);
@@ -204,6 +343,8 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, mask: u3
         .get_mut(masked_address..masked_address + 4)
         .unwrap_or(&mut [0; 4])
         .copy_from_slice(&data.to_ne_bytes());
+    #[cfg(cartello_native)]
+    crate::native::store_word(device, masked_address, data, mask);
 }
 
 pub fn set_write_handler(
@@ -240,8 +381,12 @@ pub(super) fn repeat(device: &mut device::Device, address: usize, pattern: u64) 
         if size != 0 {
             let aligned = base & !3;
             let end = (base + size).next_multiple_of(4);
+            #[cfg(cartello_native)]
+            crate::native::access(device, aligned, end - aligned);
             ui::video::check_rdram_write(aligned as u32, (end - aligned) as u32);
             repeat_bytes(&mut device.rdram.mem, base, size, pattern.to_be_bytes());
+            #[cfg(cartello_native)]
+            crate::native::store_span(device, base, size);
         }
     }
     device.mi.regs[device::mi::MI_INIT_MODE_REG] &= !device::mi::MI_INIT_MODE;
@@ -305,6 +450,10 @@ pub fn init(device: &mut device::Device) -> std::io::Result<()> {
         .unwrap_or(&mut [0; 4])
         .copy_from_slice(&device.rdram.size.to_ne_bytes());
 
+    #[cfg(cartello_native)]
+    {
+        device.ri.regs[device::ri::RI_REFRESH_REG] = device::bus::banks::IPL_REFRESH;
+    }
     device.ri.regs[device::ri::RI_MODE_REG] = 0x0e;
     device.ri.regs[device::ri::RI_CONFIG_REG] = 0x40;
     Ok(())

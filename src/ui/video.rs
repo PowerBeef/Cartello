@@ -180,9 +180,144 @@ fn create_window(device: &mut device::Device, netplay: bool) -> std::io::Result<
         }
     }
 
+    #[cfg(cartello_profile)]
+    {
+        device.ui.video.cadence = Cadence::open();
+        device.ui.video.behavior = BehaviorTrace::open();
+    }
     device.ui.video.sample_start = Some(std::time::Instant::now());
     println!("CARTELLO_V1 INITIALIZED");
     Ok(())
+}
+
+// Local profile instrumentation. Keep it outside the serialized machine.
+#[cfg(cartello_profile)]
+pub struct BehaviorTrace {
+    out: std::io::BufWriter<std::fs::File>,
+    fields: u64,
+    polls: u64,
+    samples: u64,
+    audio: u64,
+    limit: u64,
+}
+
+#[cfg(cartello_profile)]
+impl BehaviorTrace {
+    pub(crate) fn open() -> Option<Self> {
+        let limit = std::env::var("CARTELLO_TEST_BEHAVIOR").ok()?.parse().ok()?;
+        if !(2..=108000).contains(&limit) {
+            return None;
+        }
+        let path = ui::apple::test_root()?.join("behavior.txt");
+        Some(Self {
+            out: std::io::BufWriter::new(std::fs::File::create_new(path).ok()?),
+            fields: 0,
+            polls: 0,
+            samples: 0,
+            audio: 0,
+            limit,
+        })
+    }
+
+    pub fn poll(&mut self, channel: usize, reply: [u8; 4]) {
+        use std::io::Write;
+        if self.fields >= self.limit {
+            return;
+        }
+        self.polls += 1;
+        if channel != 0 || self.polls > 1_000_000 {
+            self.limit = 0;
+            let _ = writeln!(self.out, "INVALID");
+            return;
+        }
+        let _ = writeln!(
+            self.out,
+            "P {} {} {:08x}",
+            self.fields,
+            self.polls,
+            u32::from_le_bytes(reply)
+        );
+    }
+
+    pub fn sample(&mut self, memory: &[u8], address: usize, length: usize) {
+        if self.fields >= self.limit {
+            return;
+        }
+        let source = memory.get(address..).unwrap_or_default();
+        for index in 0..length / 4 {
+            let offset = index * 4;
+            let word = source
+                .get(offset..offset + 4)
+                .map_or(0, |data| u32::from_le_bytes(data.try_into().unwrap()));
+            self.audio = self.audio.wrapping_mul(1_099_511_628_211) ^ u64::from(word);
+            self.samples += 1;
+        }
+    }
+
+    #[cfg(cartello_native)]
+    pub fn flush_probe(&mut self) {
+        use std::io::Write;
+        self.out.flush().expect("incomplete private trace");
+    }
+
+    pub fn field(&mut self, regs: &[u32]) {
+        use std::io::Write;
+        if self.fields < self.limit {
+            let _ = writeln!(
+                self.out,
+                "V {} {} {} {} {} {} {:016x}",
+                self.fields,
+                regs[1] & 0xff_ffff,
+                regs[2] & 0xfff,
+                regs[0] & 3,
+                (regs[0] >> 6) & 1,
+                self.samples,
+                self.audio
+            );
+            self.samples = 0;
+            self.audio = 0;
+            self.fields += 1;
+            if self.fields == self.limit {
+                let _ = self.out.flush();
+            }
+        }
+    }
+}
+
+// VI filters can change a scanout even when the game reuses its front
+// buffer. Sample the same VI_ORIGIN transitions as the FPS counter, once
+// per completed field. No pixels, addresses or paths enter this trace.
+#[cfg(cartello_profile)]
+pub(super) struct Cadence {
+    out: std::io::BufWriter<std::fs::File>,
+    field: u64,
+    previous: u32,
+}
+
+#[cfg(cartello_profile)]
+impl Cadence {
+    fn open() -> Option<Self> {
+        use std::io::Write;
+        if std::env::var("CARTELLO_TEST_CADENCE").as_deref() != Ok("1") {
+            return None;
+        }
+        let root = ui::apple::test_root()?;
+        let mut out =
+            std::io::BufWriter::new(std::fs::File::create_new(root.join("cadence.csv")).ok()?);
+        writeln!(out, "field,origin_changes").ok()?;
+        Some(Self {
+            out,
+            field: 0,
+            previous: 0,
+        })
+    }
+
+    fn record(&mut self, frames: u32, reset: bool) {
+        use std::io::Write;
+        let _ = writeln!(self.out, "{},{}", self.field, frames - self.previous);
+        self.field += 1;
+        self.previous = if reset { 0 } else { frames };
+    }
 }
 
 // Both counters are written by the emulation thread. Keep the overlay update
@@ -192,6 +327,10 @@ pub fn record_field(video: &mut ui::Video) {
     let now = std::time::Instant::now();
     let start = video.sample_start.get_or_insert(now);
     let elapsed = now.duration_since(*start).as_secs_f64();
+    #[cfg(cartello_profile)]
+    if let Some(trace) = &mut video.cadence {
+        trace.record(video.frames, elapsed >= 1.0);
+    }
     if elapsed >= 1.0 {
         let rate = |count: u32| (count as f64 / elapsed).round() as u32;
         unsafe { rdp_set_fps(rate(video.frames), rate(video.fields)) };
@@ -463,15 +602,24 @@ pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
 
 // emulated read: wait if the RDP has queued writes to this range
 pub fn check_rdram_read(address: u32, length: u32) {
-    unsafe { rdp_check_rdram(address, length, false) }
+    #[cfg(not(cartello_native))]
+    unsafe {
+        rdp_check_rdram(address, length, false)
+    }
 }
 
 // emulated write: wait if the RDP has queued reads or writes to this range
 pub fn check_rdram_write(address: u32, length: u32) {
-    unsafe { rdp_check_rdram(address, length, true) }
+    #[cfg(not(cartello_native))]
+    unsafe {
+        rdp_check_rdram(address, length, true)
+    }
 }
 
 pub fn onscreen_message(message: &str, milliseconds: MESSAGE_LENGTH) {
+    #[cfg(cartello_native)]
+    eprintln!("{message}");
+    #[cfg(not(cartello_native))]
     unsafe {
         let c_message = std::ffi::CString::new(message).unwrap();
         rdp_onscreen_message(c_message.as_ptr(), milliseconds)

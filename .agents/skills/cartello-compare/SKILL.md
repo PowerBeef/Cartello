@@ -1,15 +1,15 @@
 ---
 name: cartello-compare
-description: Compare two Cartello profile builds on KosmicKrisp using paired synthetic performance runs, VI and final image equality, tail latency and memory checks.
+description: Check Cartello behavior against pinned ares and measure performance separately on the current candidate.
 ---
 
-Read macOS/Development.md. Choose a single change and metric. Preserve the reference before rebuilding and use two signed profile bundles on the same machine and locked graphics runtime.
+Read macOS/Development.md and docs/n64/native-progress.md. Use the checkout root. Keep all outputs local.
 
-1. Review the build inputs and candidate scope. For the included VI view trial use the documented normal and CARTELLO_TRIAL_UNORM profile builds. Keep the same power mode and window conditions. Close unrelated heavy work.
-2. Run `python3 -B macOS/Tests/compare_runs.py --reference target/profile/Cartello.app --candidate target/lab/unorm/Cartello.app --fast --pairs 5 --fields 600` for that trial. Substitute the actual paths for other changes. Use a separate invocation without --fast for pacing.
-3. The runner checks both image stages before timing. On mismatch use cartello-results first_divergence with the run ID or inspect check.json. Stop there. Never mix traced runs, timers, validation, readback, driver changes, stale builds or incomplete pairs.
-4. Read summary.json or use cartello-results compare_runs. Report all paired deltas, median, CPU microseconds per field, P99, stalls, audio gaps and peak footprint. A candidate still needs accuracy and compatibility checks. Mixed results or too few pairs are inconclusive. Preserve that verdict without retrying for a favorable number.
+Review docs/n64/accuracy-evidence.md. Keep source predictions, inputs and held-out cases in ignored local storage. Record interrupted trials without counting a pass. Keep controls and scene checks separate. A paused comparison stays paused during documentation and publication work.
 
-For isolated RSP vector work, run `bash macOS/Tools/rust_checks.sh codspeed` after setup. Check that the 256-vector batch has a structured result. Keep the runner’s skip-upload option and its profile directory private.
+1. Build the current profile with `./macOS/build.sh profile`. Install the missing test tools with `python3 -B macOS/Tools/setup.py base ares`. Never use an earlier app, driver, settings profile, upstream fork, checkpoint or saved game trace as a reference.
+2. Run `python3 -B macOS/Tests/compare.py synthetic --controller` with both 4 and 8 MiB using `--memory`. Require three cold boots of each participant per case. Inspect the first difference with cartello-results first_divergence or the local report. Treat missing evidence and unstable replays as blockers.
+3. Only use an authorized private cartridge and new field script for an explicit game investigation. Never infer a completed scene from matching video samples or use a matching prefix for release approval.
+4. Measure absolute performance separately with `python3 -B macOS/Tests/compare_runs.py --workload cpu --repeat 5 --fields 600`. Repeat with `--fast` for uncapped throughput. Keep Instruments, image readback and ares out of timed runs. Report repetitions, CPU time per field, interval tails, stalls, audio gaps and memory. Use cartello-results compare_runs for the local measurement ID.
 
-Keep JSONL, Bencher files and traces local. Distinguish isolated vector or synthetic improvements from gameplay performance.
+Keep synthetic results distinct from gameplay. Never upload traces, cartridge identifiers or measurements.

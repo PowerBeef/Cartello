@@ -1,0 +1,11 @@
+{
+  "group": "timer-cop0hazard",
+  "revision": "4e5d72c7503639f60bd2d6268d6b09d7ee2f045b",
+  "sha256": "a4881f86b14e8671fd51ef9e4a48cbc0e64e8df7752f1d66803da656740f3161",
+  "probe_sha256": "10191fa2ac9d81153ab7a9de9c129f455429f7ff23d796dda9d0d4334a921841",
+  "version": "3.0.0",
+  "total": 6,
+  "failed": 0,
+  "names_digest": "d18c6cd302be073b26fbe8027c4a5393e1fd38a114394e138ec3ca282fa344a2",
+  "failure_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+}

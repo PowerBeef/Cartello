@@ -1,4 +1,4 @@
-"""Summarize matched graphics.py --timing records by driver and cache state."""
+"""Summarize current graphics.py --timing records by cache state."""
 import argparse
 from collections import defaultdict
 import json
@@ -12,7 +12,8 @@ groups = defaultdict(list)
 for path in args.paths:
     for line in path.read_text().splitlines():
         row = json.loads(line)
-        if row.get("error") or row.get("images"):
+        if (row.get("driver") != "kosmickrisp" or row.get("error") or row.get("images")
+                or row["fields"] != row["requested_fields"] or "reference" in row):
             raise SystemExit("A failed session or synchronous readback cannot be used for timing")
         cache = row["gpu"].split()[3]
         mode = "fast" if row["uncapped"] else "normal"

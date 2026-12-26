@@ -75,12 +75,26 @@ class LocalChecksTests(unittest.TestCase):
                     self.assertNotIn("--ignore", args)
                     self.assertNotIn("--no-yanked", args)
 
+    def test_release_metadata_replaces_executable(self):
+        with patch.object(release, "release_floor", return_value=dict(version="1.0.0", build=3)):
+            with patch.object(release, "version", return_value="1.0.0"):
+                with self.assertRaisesRegex(SystemExit, "release version"):
+                    release.check_sequence("4")
+            with patch.object(release, "version", return_value="1.1.0"):
+                with self.assertRaisesRegex(SystemExit, "build number"):
+                    release.check_sequence("3")
+                release.check_sequence("4")
+        with patch.dict(os.environ, {"CARTELLO_SPARKLE_PUBLIC_KEY": "A"*43 + "="}):
+            with self.assertRaisesRegex(SystemExit, "approved public key"):
+                release.release_floor()
+
     def test_failed_refresh_stops_before_signing(self):
         evidence = self.folder / "qualified.json"
         source = self.folder / "source.zip"
         source.write_bytes(b"source")
         evidence.write_text(json.dumps({"source": release.fingerprint(source), "rustsec": {"files": {}}}))
-        with (patch.object(release, "check_tag"), patch.object(release, "SOURCE", source),
+        with (patch.object(release, "check_tag"), patch.object(release, "check_sequence"),
+              patch.object(release, "SOURCE", source),
               patch.object(release, "EVIDENCE", evidence), patch.object(release, "verify_build", return_value={}),
               patch.object(release, "signing_settings", return_value=("identity", None, "asc")),
               patch.object(checks, "HOME", self.folder), patch.object(release, "command") as sign,

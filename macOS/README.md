@@ -236,7 +236,7 @@ For Swift-only edits, append `swift` to the matching command, for example `./mac
 
 ### Internal comparison build
 
-To compare against MoltenVK, install it with `brew install molten-vk` or set `MOLTENVK_LIB` to an arm64 `libMoltenVK.dylib`. A Homebrew bottle unpacked under `target/molten-vk/<version>/` also works. Only internal builds need this library.
+For manual internal MoltenVK diagnostics, install it with `brew install molten-vk` or set `MOLTENVK_LIB` to an arm64 `libMoltenVK.dylib`. A Homebrew bottle unpacked under `target/molten-vk/<version>/` also works. Only internal builds need this library.
 
 ```sh
 ./macOS/build.sh internal
@@ -285,7 +285,7 @@ mv target/Modules "target/Modules.previous-$(date +%Y%m%d-%H%M%S)"
 
 ## Verify
 
-See the [development and measurement guide](Development.md) for pinned guest accuracy tests, symbolized Instruments captures, independent graphics comparisons, paired KosmicKrisp trials and project-local assistant tools.
+See the [development and measurement guide](Development.md) for pinned guest accuracy tests, symbolized Instruments captures, ares-only behavior checks, candidate measurements and project-local assistant tools.
 
 ### Local checks
 
@@ -296,7 +296,7 @@ codesign --verify --deep --strict target/Cartello.app
 python3 -B macOS/Dependencies/package.py audit target/Cartello.app/Contents user
 ```
 
-For unit checks, run `./macOS/build.sh test`. It builds and runs the Rust library tests and the Swift harness. The optional `./macOS/build.sh benchmark` measures one vector kernel over seven runs. It does not measure game speed.
+For unit checks, run `./macOS/build.sh test`. It builds and runs the Rust library tests and the Swift harness. The optional `./macOS/build.sh benchmark` measures one vector kernel over seven runs. `./macOS/build.sh benchmark-cpu` measures fixed VR4300 programs and TLB rewrites. See the [measurement guide](Development.md#vr4300-interpreter-and-player-tests) for the separate player checks. Neither benchmark measures game speed.
 
 For the sandbox and release-specific checks, first build the public app. Use a logged-in desktop for the sandbox relaunch and rename tests.
 
@@ -331,10 +331,10 @@ python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
 python3 -B macOS/Tests/qualification.py
 ```
 
-To check a save-format change, keep a trusted copy of the previous public app outside `target` before rebuilding. Pass its path to the following command. It uses disposable synthetic cartridges with 4 MiB and 8 MiB emulated memory, transfers a state in both directions and checks its framebuffer, cartridge payload, graphics snapshot and offline achievement bytes.
+Use the [immutable synthetic fixtures](Tests/Fixtures/README.md) for 4 MiB and 8 MiB state checks. Each file is restored and saved twice with the current public player in disposable storage.
 
 ```sh
-python3 -B macOS/Tests/save_compatibility.py --previous "/path/to/previous/Cartello.app"
+python3 -B macOS/Tests/save_compatibility.py
 ```
 
 Shader and Vulkan validation additionally need `spirv-tools` and `vulkan-validationlayers`.
@@ -345,23 +345,9 @@ python3 -B macOS/Tests/qualification.py --only validation
 python3 -B macOS/Tests/qualification.py --only metal
 ```
 
-### Compare renderers
+### Check game behavior
 
-The [comparison tool](Tests/graphics.py) uses the internal app and a synthetic fixture by default. Add `--roms roms` to use your own uncompressed cartridges locally. The optional `--cases` list refers to one-based positions in filename order. The console shows filenames. JSONL records use case numbers and frame hashes. Choose a new output path for each run. A short capture can end during a game's black startup sequence.
-
-```sh
-python3 -B macOS/Tests/graphics.py --fields 180 --output target/synthetic.jsonl
-python3 -B macOS/Tests/compare.py target/synthetic.jsonl
-```
-
-For a separate, optional run with your own games, keep the source directory and the results local.
-
-```sh
-python3 -B macOS/Tests/graphics.py --roms roms --fields 1500 --uncapped --output target/local.jsonl
-python3 -B macOS/Tests/compare.py target/local.jsonl
-```
-
-For pacing, use `--timing` to disable synchronous GPU readback. Specify `--warmup` and `--fields` in VI fields, `--iterations` for alternating launch order, and `--fresh-cache` to start each run with an empty app cache. System caches remain untouched. The timing reports measure emulated fields and host intervals. They do not measure GPU execution time.
+Use the [ares cold-boot protocol](Development.md#game-behavior-with-ares) to compare Cartello with the pinned ares build. The [native core work](../docs/n64/native-progress.md) is isolated from the public app. Only synthetic checks run automatically. Previous applications, profiles, presets and saved games are excluded.
 
 ## Package the public app
 
@@ -376,23 +362,10 @@ Run the [local checks](Release.md#local-checks) on an Apple silicon Mac. The rel
 
 ## Profile gameplay locally
 
-The [gameplay report](KosmicKrisp-Gameplay.md) covers controller replays, memory accounting and renderer tradeoffs. Build a separate instrumented player under `target/profile`. Start with the synthetic RDP fill to check that both drivers restore the same state and render matching samples.
-
 ```sh
 ./macOS/build.sh profile
-python3 -B macOS/Tests/gameplay.py --checkpoint 180 --skip 300 --fields 240 \
-  --check --fast --sample-every 60 --variants molten stock lean import both copy kk \
-  --output target/profile-check.jsonl
+python3 -B macOS/Tests/compare_runs.py --workload cpu --repeat 5 --fields 600
+python3 -B macOS/Tests/gameplay.py --cadence --fields 600 --output target/lab/cadence.jsonl
 ```
 
-The [replay tool](Tests/gameplay.py) runs each case in a fresh, muted player with disposable saves. A checkpoint comes from one MoltenVK setup run. Each measured player loads it and continues the same input sequence. Use a new output file for every invocation. For example, with a local US copy of World Driver Championship, run a paced comparison with
-
-```sh
-python3 -B macOS/Tests/gameplay.py --scene race --game roms/World*.z64 \
-  --checkpoint 2160 --skip 360 --fields 7200 --variants molten stock kk \
-  --output target/race-paced.jsonl
-```
-
-Use `--fast` for throughput with VSync and the speed limiter disabled. Use `--repeat 2` to reverse the order on the second pass. Keep `--check` for separate correctness tests because synchronous readback changes performance. A game with a different region or revision may need a different input sequence.
-
-The default comparison uses `molten` and `kk` for the internal reference and public configuration, respectively. For KosmicKrisp, `stock` reproduces the old allocator and copying, `lean` and `import` isolate the original experiments, and `both` combines them without the new image pool. Use `copy` to test the new pool without direct import. Add `--trace` to collect Vulkan allocation counts and slow-call timings, and `--reuse-cache` to keep a separate temporary pipeline cache per variant across repetitions. Leave tracing off for the main speed comparison.
+These commands use generated data. Choose an unused output filename. For a private diagnostic, explicitly add `--game` with a local cartridge to gameplay.py. Use separate runs for `--audio-trace`, `--trace`, `--check` and timed measurements. A VI update can display the previous game frame. Review the [measurement guide](Development.md#rechecking-pacing-and-memory) before interpreting frame rates.

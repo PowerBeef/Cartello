@@ -7,7 +7,8 @@ pub const RI_SELECT_REG: usize = 3;
 pub const RI_REFRESH_REG: usize = 4;
 //const RI_LATENCY_REG: usize = 5;
 //const RI_ERROR_REG: usize = 6;
-//const RI_WERROR_REG: usize = 7;
+#[cfg(cartello_native)]
+const RI_BANK_STATUS: usize = 7;
 pub const RI_REGS_COUNT: usize = 8;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -31,6 +32,20 @@ pub fn read_regs(
             }
             0x14 // hack, skip RDRAM initialization
         }
+        #[cfg(cartello_native)]
+        RI_REFRESH_REG | RI_BANK_STATUS => {
+            crate::native::bus::observe(device);
+            crate::native::bus::retire_requests(device);
+            let at = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] * device::bus::CPU;
+            let b = &mut device.native.bus.traffic.banks;
+            b.advance(at);
+            if reg as usize == RI_BANK_STATUS {
+                b.status()
+            } else {
+                b.settings()
+            }
+        }
+        #[cfg(not(cartello_native))]
         RI_REFRESH_REG => 0x00063634, // hack, skip RDRAM initialization
         _ => device.ri.regs[reg as usize],
     }
@@ -41,5 +56,18 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
     if reg as usize == RI_SELECT_REG {
         device.ri.ram_init = false;
     }
+    #[cfg(cartello_native)]
+    if matches!(reg as usize, RI_BANK_STATUS | RI_REFRESH_REG) {
+        crate::native::bus::observe(device);
+        crate::native::bus::retire_requests(device);
+        if reg as usize == RI_BANK_STATUS {
+            device.native.bus.traffic.banks.invalidate();
+            return;
+        }
+    }
     device::memory::masked_write_32(&mut device.ri.regs[reg as usize], value, mask);
+    #[cfg(cartello_native)]
+    if reg as usize == RI_REFRESH_REG {
+        device::vi::refresh_clock(device);
+    }
 }

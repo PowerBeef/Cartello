@@ -1,4 +1,10 @@
+//! VR4300 instruction boundaries. All fetch paths feed one issue stage.
+//! Faults during fetch never issue. Device events run after retirement.
+
+mod decode;
+
 use crate::{device, savestates, ui};
+pub use decode::{decode_opcode, map_instructions};
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum State {
@@ -79,23 +85,51 @@ impl Dependencies {
     }
 }
 
-#[inline]
-pub fn issue(device: &mut device::Device, opcode: u32, instruction: fn(&mut device::Device, u32)) {
-    issue_decoded(device, opcode, instruction, Dependencies::decode(opcode))
+// Fits in two arm64 registers. The cache keeps these columns separate so
+// raw guest words remain available for CACHE operations and disk states.
+#[derive(Clone, Copy)]
+pub(super) struct Instruction {
+    pub word: u32,
+    pub handler: fn(&mut device::Device, u32),
+    pub dependencies: Dependencies,
 }
 
-#[inline]
-pub(super) fn issue_decoded(
-    device: &mut device::Device,
-    opcode: u32,
-    instruction: fn(&mut device::Device, u32),
-    dependencies: Dependencies,
-) {
-    device::cop0::add_cycles(device, u64::from(dependencies.stalls(device.cpu.interlock)));
-    device.cpu.fetch.issued = device.cpu.fetch.issued.wrapping_add(1);
-    device.cpu.interlock = dependencies.output;
-    instruction(device, opcode);
-    device::cop0::retire(&mut device.cpu.cop0);
+impl Instruction {
+    #[inline]
+    pub(super) fn decode(d: &device::Device, word: u32) -> Self {
+        Self {
+            word,
+            handler: decode_opcode(d, word),
+            dependencies: Dependencies::decode(word),
+        }
+    }
+
+    #[inline]
+    pub(super) fn issue(self, d: &mut device::Device) -> bool {
+        let stall = self.dependencies.stalls(d.cpu.interlock);
+        device::cop0::add_cycles(d, u64::from(stall));
+        d.cpu.fetch.issued = d.cpu.fetch.issued.wrapping_add(1);
+        d.cpu.interlock = self.dependencies.output;
+        #[cfg(cartello_native)]
+        let start =
+            (d.native.edges.mask & 1 != 0).then(|| crate::native::edges::execution_clock(d));
+        #[cfg(cartello_native)]
+        let translated = crate::native::specialized(d, self.word);
+        #[cfg(not(cartello_native))]
+        let translated = false;
+        if !translated {
+            (self.handler)(d, self.word);
+        }
+        #[cfg(cartello_native)]
+        if let Some(start) = start {
+            crate::native::edges::account(d, self.word, start);
+        }
+        // A load into r0 must still access the bus or raise its fault.
+        // Discard the value before any event can observe or save it.
+        d.cpu.gpr[0] = 0;
+        device::cop0::retire(&mut d.cpu.cop0);
+        translated
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -103,7 +137,7 @@ pub struct Cpu {
     #[serde(skip)]
     pub interlock: Interlock,
     #[serde(skip)]
-    pub(super) fetch: device::cache::Fetch,
+    pub(crate) fetch: device::cache::Fetch,
     pub cop0: device::cop0::Cop0,
     pub cop1: device::cop1::Cop1,
     pub cop2: device::cop2::Cop2,
@@ -126,200 +160,6 @@ pub struct Cpu {
     pub events: [device::events::Event; device::events::EVENT_TYPE_COUNT],
     pub next_event_count: u64,
     pub next_event: usize,
-}
-
-pub fn decode_opcode(device: &device::Device, opcode: u32) -> fn(&mut device::Device, u32) {
-    match opcode >> 26 {
-        0 => device.cpu.special_instrs[(opcode & 0x3F) as usize], // SPECIAL
-        1 => device.cpu.regimm_instrs[((opcode >> 16) & 0x1F) as usize], // REGIMM
-        16 => device::cop0::execute,
-        17 => device.cpu.cop1.instrs[((opcode >> 21) & 0x1F) as usize], // COP1
-        18 => device.cpu.cop2.instrs[((opcode >> 21) & 0x1F) as usize], // COP2
-        _ => device.cpu.instrs[(opcode >> 26) as usize],
-    }
-}
-
-pub fn map_instructions(device: &mut device::Device) {
-    // A cached instruction can be executed on either side of ERET. Check
-    // the active width on execution, including for an unsuccessful SCD.
-    macro_rules! wide {
-        ($op:ident) => {
-            |device, opcode| {
-                if device::memory::wide_allowed(device.cpu.cop0.regs[device::cop0::COP0_STATUS_REG])
-                {
-                    device::cpu_instructions::$op(device, opcode)
-                } else {
-                    device::cop0::reserved(device, opcode)
-                }
-            }
-        };
-    }
-    device.cpu.instrs = [
-        device::cop0::reserved,          // SPECIAL
-        device::cop0::reserved,          // REGIMM
-        device::cpu_instructions::j,     // 2
-        device::cpu_instructions::jal,   // 3
-        device::cpu_instructions::beq,   // 4
-        device::cpu_instructions::bne,   // 5
-        device::cpu_instructions::blez,  // 6
-        device::cpu_instructions::bgtz,  // 7
-        device::cpu_instructions::addi,  // 8
-        device::cpu_instructions::addiu, // 9
-        device::cpu_instructions::slti,  // 10
-        device::cpu_instructions::sltiu, // 11
-        device::cpu_instructions::andi,  // 12
-        device::cpu_instructions::ori,   // 13
-        device::cpu_instructions::xori,  // 14
-        device::cpu_instructions::lui,   // 15
-        device::cop0::reserved,          // COP0
-        device::cop0::reserved,          // COP1
-        device::cop0::reserved,          // COP2
-        device::cop0::reserved,          // 19
-        device::cpu_instructions::beql,  // 20
-        device::cpu_instructions::bnel,  // 21
-        device::cpu_instructions::blezl, // 22
-        device::cpu_instructions::bgtzl, // 23
-        wide!(daddi),                    // 24
-        wide!(daddiu),                   // 25
-        wide!(ldl),                      // 26
-        wide!(ldr),                      // 27
-        device::cop0::reserved,          // 28
-        device::cop0::reserved,          // 29
-        device::cop0::reserved,          // 30
-        device::cop0::reserved,          // 31
-        device::cpu_instructions::lb,    // 32
-        device::cpu_instructions::lh,    // 33
-        device::cpu_instructions::lwl,   // 34
-        device::cpu_instructions::lw,    // 35
-        device::cpu_instructions::lbu,   // 36
-        device::cpu_instructions::lhu,   // 37
-        device::cpu_instructions::lwr,   // 38
-        wide!(lwu),                      // 39
-        device::cpu_instructions::sb,    // 40
-        device::cpu_instructions::sh,    // 41
-        device::cpu_instructions::swl,   // 42
-        device::cpu_instructions::sw,    // 43
-        wide!(sdl),                      // 44
-        wide!(sdr),                      // 45
-        device::cpu_instructions::swr,   // 46
-        device::cpu_instructions::cache, // 47
-        device::cpu_instructions::ll,    // 48
-        device::cop1::lwc1,              // 49
-        device::cop0::reserved,          // 50
-        device::cop0::reserved,          // 51
-        wide!(lld),                      // 52
-        device::cop1::ldc1,              // 53
-        device::cop0::reserved,          // 54
-        wide!(ld),                       // 55
-        device::cpu_instructions::sc,    // 56
-        device::cop1::swc1,              // 57
-        device::cop0::reserved,          // 58
-        device::cop0::reserved,          // 59
-        wide!(scd),                      // 60
-        device::cop1::sdc1,              // 61
-        device::cop0::reserved,          // 62
-        wide!(sd),                       // 63
-    ];
-    device.cpu.special_instrs = [
-        device::cpu_instructions::sll,   // 0
-        device::cop0::reserved,          // 1
-        device::cpu_instructions::srl,   // 2
-        device::cpu_instructions::sra,   // 3
-        device::cpu_instructions::sllv,  // 4
-        device::cop0::reserved,          // 5
-        device::cpu_instructions::srlv,  // 6
-        device::cpu_instructions::srav,  // 7
-        device::cpu_instructions::jr,    // 8
-        device::cpu_instructions::jalr,  // 9
-        device::cop0::reserved,          // 10
-        device::cop0::reserved,          // 11
-        device::cop0::syscall,           // 12
-        device::cop0::break_,            // 13
-        device::cop0::reserved,          // 14
-        device::cpu_instructions::sync,  // 15
-        device::cpu_instructions::mfhi,  // 16
-        device::cpu_instructions::mthi,  // 17
-        device::cpu_instructions::mflo,  // 18
-        device::cpu_instructions::mtlo,  // 19
-        wide!(dsllv),                    // 20
-        device::cop0::reserved,          // 21
-        wide!(dsrlv),                    // 22
-        wide!(dsrav),                    // 23
-        device::cpu_instructions::mult,  // 24
-        device::cpu_instructions::multu, // 25
-        device::cpu_instructions::div,   // 26
-        device::cpu_instructions::divu,  // 27
-        wide!(dmult),                    // 28
-        wide!(dmultu),                   // 29
-        wide!(ddiv),                     // 30
-        wide!(ddivu),                    // 31
-        device::cpu_instructions::add,   // 32
-        device::cpu_instructions::addu,  // 33
-        device::cpu_instructions::sub,   // 34
-        device::cpu_instructions::subu,  // 35
-        device::cpu_instructions::and,   // 36
-        device::cpu_instructions::or,    // 37
-        device::cpu_instructions::xor,   // 38
-        device::cpu_instructions::nor,   // 39
-        device::cop0::reserved,          // 40
-        device::cop0::reserved,          // 41
-        device::cpu_instructions::slt,   // 42
-        device::cpu_instructions::sltu,  // 43
-        wide!(dadd),                     // 44
-        wide!(daddu),                    // 45
-        wide!(dsub),                     // 46
-        wide!(dsubu),                    // 47
-        device::cpu_instructions::tge,   // 48
-        device::cpu_instructions::tgeu,  // 49
-        device::cpu_instructions::tlt,   // 50
-        device::cpu_instructions::tltu,  // 51
-        device::cpu_instructions::teq,   // 52
-        device::cop0::reserved,          // 53
-        device::cpu_instructions::tne,   // 54
-        device::cop0::reserved,          // 55
-        wide!(dsll),                     // 56
-        device::cop0::reserved,          // 57
-        wide!(dsrl),                     // 58
-        wide!(dsra),                     // 59
-        wide!(dsll32),                   // 60
-        device::cop0::reserved,          // 61
-        wide!(dsrl32),                   // 62
-        wide!(dsra32),                   // 63
-    ];
-    device.cpu.regimm_instrs = [
-        device::cpu_instructions::bltz,    // 0
-        device::cpu_instructions::bgez,    // 1
-        device::cpu_instructions::bltzl,   // 2
-        device::cpu_instructions::bgezl,   // 3
-        device::cop0::reserved,            // 4
-        device::cop0::reserved,            // 5
-        device::cop0::reserved,            // 6
-        device::cop0::reserved,            // 7
-        device::cpu_instructions::tgei,    // 8
-        device::cpu_instructions::tgeiu,   // 9
-        device::cpu_instructions::tlti,    // 10
-        device::cpu_instructions::tltiu,   // 11
-        device::cpu_instructions::teqi,    // 12
-        device::cop0::reserved,            // 13
-        device::cpu_instructions::tnei,    // 14
-        device::cop0::reserved,            // 15
-        device::cpu_instructions::bltzal,  // 16
-        device::cpu_instructions::bgezal,  // 17
-        device::cpu_instructions::bltzall, // 18
-        device::cpu_instructions::bgezall, // 19
-        device::cop0::reserved,            // 20
-        device::cop0::reserved,            // 21
-        device::cop0::reserved,            // 22
-        device::cop0::reserved,            // 23
-        device::cop0::reserved,            // 24
-        device::cop0::reserved,            // 25
-        device::cop0::reserved,            // 26
-        device::cop0::reserved,            // 27
-        device::cop0::reserved,            // 28
-        device::cop0::reserved,            // 29
-        device::cop0::reserved,            // 30
-        device::cop0::reserved,            // 31
-    ];
 }
 
 pub fn init(device: &mut device::Device) {
@@ -384,6 +224,10 @@ fn advance(device: &mut device::Device, next: u64) {
             };
         }
         State::Discard => {
+            #[cfg(cartello_native)]
+            if device.native.edges.mask & 1 != 0 {
+                device.native.edges.annulled += 1;
+            }
             // Branch-likely consumes the annulled slot without executing it.
             cpu.cop0.regs[device::cop0::COP0_COUNT_REG] += 1;
             cpu.pc = next.wrapping_add(4);
@@ -399,41 +243,139 @@ fn advance(device: &mut device::Device, next: u64) {
     }
 }
 
+#[inline]
+fn fetch(d: &mut device::Device) -> Option<(Instruction, bool)> {
+    use device::memory::{self, AccessSize, AccessType};
+    let (physical, cached, fault) = memory::translate_aligned::<4>(d, d.cpu.pc, AccessType::Fetch);
+    d.cpu.pc_phys = physical & memory::BUS_MASK;
+    if fault {
+        // Translation already installed the exception PC. There is no
+        // instruction to retire and no sequential PC to suppress.
+        d.cpu.branch_state.state = State::Step;
+        return None;
+    }
+    let address = d.cpu.pc_phys;
+    let instruction = if let Some(va) = cached {
+        device::cache::icache_fetch(d, va, address)
+    } else {
+        memory::drain_writes(d);
+        let word = d.memory.memory_map_read[(address >> 16) as usize](d, address, AccessSize::Word);
+        Instruction::decode(d, word)
+    };
+    // With reverse-endian fetches sequential guest PCs can visit the
+    // backing words out of order. Uncached aliases must never look ahead.
+    Some((
+        instruction,
+        cached.is_some() && (d.cpu.pc ^ address) & 31 == 0,
+    ))
+}
+
+#[inline]
+pub(crate) fn step(d: &mut device::Device) {
+    #[cfg(cartello_native)]
+    crate::native::signal::sync(d);
+    let next = next_pc(d);
+    let Some((first, cached)) = fetch(d) else {
+        return;
+    };
+    #[cfg(not(cartello_native))]
+    {
+        let _ = cached;
+        first.issue(d);
+        advance(d, next);
+        device::cop0::add_cycles(d, 1);
+        if d.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > d.cpu.next_event_count {
+            device::events::trigger_event(d);
+        }
+    }
+    #[cfg(cartello_native)]
+    chained(d, first, cached, next);
+}
+
+// Each iteration is a separately guarded issue unit. No prediction can
+// initiate a bus transaction, consume a prefetched word or enter an IRQ.
+#[cfg(cartello_native)]
+#[inline]
+fn chained(d: &mut device::Device, mut instruction: Instruction, contiguous: bool, mut next: u64) {
+    use device::cop0::{COP0_COUNT_REG, add_cycles, retire};
+    let mut cursor = 0;
+    for depth in 1..=32 {
+        let stall = u64::from(instruction.dependencies.stalls(d.cpu.interlock));
+        let now = d.cpu.cop0.regs[COP0_COUNT_REG];
+        let budget = if d.cpu.branch_state.state == State::Step && stall == 0 {
+            d.cpu.next_event_count.saturating_sub(now).clamp(1, 8) as usize
+        } else {
+            1
+        };
+        let budget = if d.native.edges.mask & 1 != 0 {
+            crate::native::edges::instruction(d, stall, budget)
+        } else {
+            budget
+        };
+        let translated = if let Some(block) =
+            crate::native::dispatch(d, instruction.word, budget, contiguous, &mut cursor)
+        {
+            let extra = block.count as u64 - 1;
+            add_cycles(d, stall + extra);
+            d.cpu.fetch.issued = d.cpu.fetch.issued.wrapping_add(block.count as u64);
+            d.cpu.interlock = Interlock::default();
+            d.cpu.gpr[0] = 0;
+            for _ in 0..extra {
+                retire(&mut d.cpu.cop0);
+            }
+            d.cpu.pc_phys += extra * 4;
+            d.cpu.pc = d.cpu.pc.wrapping_add(extra * 4);
+            next = next.wrapping_add(extra * 4);
+            block.finish(d, next);
+            retire(&mut d.cpu.cop0);
+            true
+        } else {
+            crate::native::edges::call(d, instruction.word);
+            instruction.issue(d)
+        };
+        let fault = matches!(
+            d.cpu.branch_state.state,
+            State::Exception | State::TakeAddressError | State::DelaySlotAddressError
+        );
+        advance(d, next);
+        add_cycles(d, 1);
+        let end = d.cpu.cop0.regs[COP0_COUNT_REG];
+        if d.native.bus.has_cpu_work() {
+            crate::native::bus::observe(d);
+        }
+        if end > d.cpu.next_event_count {
+            device::events::trigger_event(d);
+            return;
+        }
+        if !translated
+            || !contiguous
+            || fault
+            || end == d.cpu.next_event_count
+            || depth == 32
+            || !d.cpu.running
+            || d.native.checkpoint
+        {
+            return;
+        }
+        let Some(pa) = device::memory::resident_instruction(d, d.cpu.pc) else {
+            return;
+        };
+        next = next_pc(d);
+        d.cpu.pc_phys = pa;
+        instruction = device::cache::icache_fetch(d, d.cpu.pc, pa);
+        d.native.chain_steps += 1;
+        d.native.max_chain = d.native.max_chain.max(depth + 1);
+    }
+}
+
 pub fn run(device: &mut device::Device) {
+    device.cpu.gpr[0] = 0;
     device.cpu.running = true;
     while device.cpu.running {
-        device.cpu.gpr[0] = 0; // gpr 0 is read only
-        let (cached, err);
-        (device.cpu.pc_phys, cached, err) = device::memory::translate_aligned::<4>(
-            device,
-            device.cpu.pc,
-            device::memory::AccessType::Read,
-        );
-        if err {
-            // The failed fetch already selected the handler. Consume the
-            // exception state here so its first instruction runs only once.
-            device.cpu.branch_state.state = State::Step;
-            continue;
-        }
-        device.cpu.pc_phys &= device::memory::BUS_MASK;
-
-        let next = next_pc(device);
-        if let Some(virt_address) = cached {
-            device::cache::icache_fetch(device, virt_address, device.cpu.pc_phys)
-        } else {
-            device::memory::drain_writes(device);
-            let opcode = device.memory.memory_map_read[(device.cpu.pc_phys >> 16) as usize](
-                device,
-                device.cpu.pc_phys,
-                device::memory::AccessSize::Word,
-            );
-            issue(device, opcode, decode_opcode(device, opcode));
-        }
-
-        advance(device, next);
-        device::cop0::add_cycles(device, 1);
-        if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
-            device::events::trigger_event(device)
+        step(device);
+        #[cfg(cartello_native)]
+        if device.native.checkpoint && crate::savestates::can_save(device) {
+            crate::native::checkpoint(device);
         }
     }
 }
@@ -443,18 +385,134 @@ mod tests {
     use super::*;
     use device::{cop0::*, cpu_instructions as op};
 
-    fn step(d: &mut device::Device, instruction: fn(&mut device::Device, u32), opcode: u32) {
+    fn branch_step(d: &mut device::Device, instruction: fn(&mut device::Device, u32), opcode: u32) {
         let next = next_pc(d);
         instruction(d, opcode);
         advance(d, next);
     }
 
     #[test]
+    fn interrupt_enters_the_vector_once_even_before_a_delay_slot() {
+        use device::events::{EVENT_TYPE_INT, create_event};
+        const BASE: u64 = 0xffff_ffff_8000_0000;
+        const IP0: u64 = 1 << 8;
+        for (word, epc, bd) in [
+            (0x2402_0001, BASE + 4, 0),         // addiu r2,r0,1
+            (0x1000_0004, BASE, COP0_CAUSE_BD), // beq r0,r0,+4
+            (0x1400_0004, BASE, COP0_CAUSE_BD), // bne r0,r0,+4
+        ] {
+            let mut d = device::Device::new(false);
+            super::init(&mut d);
+            device::cache::init(&mut d);
+            d.cpu.pc = BASE;
+            d.cpu.cop0.regs[COP0_STATUS_REG] = COP0_STATUS_IE | IP0;
+            d.cpu.cop0.regs[COP0_CAUSE_REG] = IP0;
+            for (offset, opcode) in [(0, word), (0x180, 0x2421_0001)] {
+                // The first instruction at the vector is ADDIU r1,r1,1.
+                let line = offset / 32;
+                d.memory.icache[line].valid = true;
+                d.memory.icache[line].words[0] = opcode;
+                device::cache::decode_word(&mut d, line, 0);
+            }
+            d.memory.icache[0x180 / 32].instruction[1] = |d, _| d.cpu.running = false;
+            create_event(&mut d, EVENT_TYPE_INT, 0);
+            super::run(&mut d);
+            let regs = &d.cpu.cop0.regs;
+            assert_eq!(regs[COP0_EPC_REG], epc);
+            assert_eq!(regs[COP0_CAUSE_REG], bd | IP0);
+            assert_eq!(d.cpu.gpr[1], 1, "first vector instruction ran twice");
+            assert_eq!(d.cpu.pc, BASE + 0x188);
+            assert_eq!(regs[COP0_COUNT_REG], 5); // three issues and interrupt entry
+            assert_eq!(regs[COP0_RANDOM_REG], 28);
+        }
+    }
+
+    #[test]
+    fn self_branch_executes_the_cached_slot_even_if_ram_holds_a_nop() {
+        let mut d = device::Device::new(false);
+        super::init(&mut d);
+        device::memory::init(&mut d);
+        device::cache::init(&mut d);
+        device::rdram::init(&mut d).unwrap();
+        let start = 0xffff_ffff_8000_0000;
+        d.cpu.pc = start;
+        let line = &mut d.memory.icache[0];
+        line.valid = true;
+        line.words[0] = 0x1000_ffff; // beq r0,r0,.
+        line.words[1] = 0x2421_0001; // addiu r1,r1,1
+        device::cache::decode_line(&mut d, 0);
+        device::events::create_event(&mut d, device::events::EVENT_TYPE_COMPARE, 6);
+        for _ in 0..6 {
+            step(&mut d);
+        }
+        assert_eq!(d.cpu.gpr[1], 3);
+        assert_eq!(d.cpu.pc, start);
+        assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], 6);
+        assert_eq!(d.cpu.cop0.regs[COP0_RANDOM_REG], 25);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], 0);
+        step(&mut d);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], COP0_CAUSE_IP7);
+    }
+
+    #[test]
+    fn self_branch_at_page_end_can_fault_on_the_delay_slot() {
+        let mut d = device::Device::new(false);
+        super::init(&mut d);
+        device::memory::init(&mut d);
+        device::cache::init(&mut d);
+        device::rdram::init(&mut d).unwrap();
+        d.cpu.cop0.regs[COP0_STATUS_REG] = 0;
+        d.cpu.cop0.regs[COP0_ENTRYHI_REG] = 0x0040_0001;
+        d.cpu.cop0.regs[COP0_ENTRYLO0_REG] = (3 << 3) | 2;
+        device::tlb::write(&mut d, 4);
+        d.cpu.pc = 0x0040_0ffc;
+        device::rdram::write_mem(&mut d, 0xffc, 0x1000_ffff, !0);
+        step(&mut d);
+        assert!(in_delay_slot_taken(&d));
+        assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], 49);
+        step(&mut d);
+        let regs = &d.cpu.cop0.regs;
+        assert_eq!(
+            regs[COP0_CAUSE_REG],
+            COP0_CAUSE_BD | COP0_CAUSE_EXCCODE_TLBL
+        );
+        assert_eq!(regs[COP0_EPC_REG], 0x0040_0ffc);
+        assert_eq!(regs[COP0_BADVADDR_REG], 0x0040_1000);
+        assert_eq!(regs[COP0_RANDOM_REG], 30);
+        assert_eq!(d.cpu.pc, 0xffff_ffff_8000_0180);
+        assert!(matches!(d.cpu.branch_state.state, State::Step));
+    }
+
+    #[test]
+    fn zero_register_discards_writeback_but_the_load_still_accesses_memory() {
+        let mut d = device::Device::new(false);
+        super::init(&mut d);
+        device::memory::init(&mut d);
+        device::cache::init(&mut d);
+        device::rdram::init(&mut d).unwrap();
+        d.cpu.pc = 0xffff_ffff_8000_0000;
+        d.cpu.gpr[1] = d.cpu.pc + 0x200;
+        device::rdram::write_mem(&mut d, 0x200, 0x7654_3210, !0);
+        d.memory.icache[0].valid = true;
+        d.memory.icache[0].words[0] = 0x8c20_0000; // lw r0,0(r1)
+        d.memory.icache[0].words[1] = 0x8c20_0001; // lw r0,1(r1)
+        device::cache::decode_line(&mut d, 0);
+        step(&mut d);
+        assert_eq!(d.cpu.gpr[0], 0);
+        assert_eq!(d.memory.dcache[0x20].words[0], 0x7654_3210);
+        assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], 42);
+        step(&mut d);
+        assert_eq!(d.cpu.gpr[0], 0);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], COP0_CAUSE_EXCCODE_ADEL);
+        assert_eq!(d.cpu.cop0.regs[COP0_BADVADDR_REG], d.cpu.gpr[1] + 1);
+    }
+
+    #[test]
     fn nested_branch_link_annul_and_exception_origin() {
         let mut d = device::Device::new(false);
         d.cpu.pc = 0x1000;
-        step(&mut d, op::j, 0x2000 >> 2);
-        step(&mut d, op::jal, 0x3000 >> 2);
+        branch_step(&mut d, op::j, 0x2000 >> 2);
+        branch_step(&mut d, op::jal, 0x3000 >> 2);
         assert_eq!((d.cpu.pc, d.cpu.gpr[31]), (0x2000, 0x2004));
         assert_eq!(next_pc(&d), 0x3000);
         d.ui.savestate.save_state = true;
@@ -466,8 +524,8 @@ mod tests {
 
         d.cpu.branch_state.state = State::Step;
         d.cpu.pc = 0x1000;
-        step(&mut d, op::j, 0x2000 >> 2);
-        step(&mut d, op::bnel, 8);
+        branch_step(&mut d, op::j, 0x2000 >> 2);
+        branch_step(&mut d, op::bnel, 8);
         assert_eq!(d.cpu.pc, 0x2004);
         assert!(!in_delay_slot(&d));
     }
@@ -490,7 +548,11 @@ mod tests {
         ] {
             d.cpu.cop0.regs[COP0_COUNT_REG] = 0;
             for word in [producer, consumer, 0, producer, 0, consumer, 0] {
-                issue(&mut d, word, |_, _| {});
+                Instruction {
+                    handler: |_, _| {},
+                    ..Instruction::decode(&d, word)
+                }
+                .issue(&mut d);
             }
             assert_eq!(d.cpu.cop0.regs[COP0_COUNT_REG], clocks);
         }
@@ -546,3 +608,6 @@ mod tests {
         assert_eq!(d.cpu.gpr[1], 42);
     }
 }
+
+#[cfg(test)]
+mod bench;

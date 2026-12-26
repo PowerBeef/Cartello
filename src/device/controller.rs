@@ -52,6 +52,10 @@ pub fn process(
         JCMD_CONTROLLER_READ => {
             let input = input_for_port(device, channel);
             let reply = input.data.to_ne_bytes();
+            #[cfg(cartello_profile)]
+            if let Some(trace) = device.ui.video.behavior.as_mut() {
+                trace.poll(channel, reply);
+            }
             write_reply(rx, &reply);
             if input.pak_change_pressed && pak_type != PakType::None {
                 return Ok(JoybusAction::SwitchPak);
@@ -142,6 +146,21 @@ pub fn start_pak_switch(device: &mut device::Device, port: usize) {
     );
 }
 
+#[cfg(cartello_native)]
+fn input_for_port(device: &mut device::Device, port: usize) -> ui::input::InputData {
+    assert_eq!(port, 0);
+    device.native.edges.polls += 1;
+    crate::native::edges::event(device, 16, "POLL", device.native.edges.polls, 0, 0);
+    device
+        .native
+        .serial_event(device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG], false);
+    ui::input::InputData {
+        data: device.native.input(),
+        pak_change_pressed: false,
+    }
+}
+
+#[cfg(not(cartello_native))]
 fn input_for_port(device: &mut device::Device, port: usize) -> ui::input::InputData {
     #[cfg(feature = "netplay")]
     if let Some(netplay) = &device.netplay {

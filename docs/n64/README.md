@@ -1,10 +1,16 @@
 # Nintendo 64 research for Cartello
 
-Use this guide to turn a hardware question into a test that can distinguish two explanations. It connects console observations, guest software, Cartello code and possible regression cases. The [source catalog](sources.csv) lists 236 distinct external links. Filter it by subject, project, evidence type and revision.
+Use this guide to turn a hardware question into a test that can distinguish two explanations. It connects console observations, guest software, Cartello code and possible regression cases. The [source catalog](sources.csv) lists 240 distinct external links. Filter it by subject, project, evidence type and revision.
 
 **[Cartridge DMA](pi-dma.md) now matches all 24,512 captured records** for the checked RAM and register values. The chapter shows how the original two-byte agreement concealed an error on the next transfer. It includes both the original source model and a compiled regression test.
 
-**[All 4,689 base cases pass](cpu-memory.md)** on the pinned guest, up from 2,802 in the original review. The last 153 fixes cover translation, memory access, nested branches and [peripheral writes](io.md). The [timing and pipeline checks](cpu-memory.md#timing-work) now pass 1,616/1,616 and 9/9 respectively. The [CP0 hazard checks](cpu-memory.md#cp0-hazards-and-timer-state) pass 5/5 with the upstream default base suite. The standalone diagnostic reproduces two timer carryover failures.
+**[All 4,689 base cases pass](cpu-memory.md)** on the pinned guest, up from 2,802 in the original review. The last 153 fixes cover translation, memory access, nested branches and [peripheral writes](io.md). The [timing and pipeline checks](cpu-memory.md#timing-work) now pass 1,616/1,616 and 9/9 respectively. The [CP0 hazard checks](cpu-memory.md#cp0-hazards-and-timer-state) pass 5/5 with the upstream default base suite. The native worker also passes the unmodified standalone 5/5 and agrees with ares on twelve timer observations. The public player scores 3/5 there. A separate test that requires IP7 on zero rollover scores 5/6 on the native worker and 6/6 on the public player.
+
+**[Apple silicon and Metal 4.1 roadmap](apple-silicon-core-plan.md)** · [Current phase gates](native-progress.md#what-has-evidence) · [Five accuracy investigations](native-progress.md#accuracy-checkpoint)
+
+Development paused during validation. The native worker passed the integrated synthetic suite on M6. The separate 8 MiB shader sweep and gameplay qualification remain incomplete. The public app continues to use KosmicKrisp.
+
+[Trace an accuracy difference](accuracy-evidence.md) from CPU and DMA through task suspension, audio playback and video output. The [worked bus example](native-bus.md) and [DP counter study](native-bus.md#distinguish-command-activity-from-pixel-throughput) separate measured behavior from model assumptions.
 
 ## Find an investigation
 
@@ -71,7 +77,7 @@ Create a short Markdown page or extend the matching chapter. Link it from this i
 | Evidence | Direct link, source lineage, revision, section or case name, hardware conditions and contradictions. |
 | Fixture | Original minimal inputs, relevant memory and register values, run order and expected controls. |
 | Cartello | Commit, subsystem and function, actual observation, first mismatch and remaining unknowns. |
-| Verification | Guest test ID, image stage or paired measurement, stop condition and compatibility check. |
+| Verification | Guest test ID, image stage or candidate measurement, stop condition and compatibility check. |
 | Status | Proposed, reproduced in model, reproduced in core, measured on hardware, contradicted or unresolved. Name the observer. |
 
 Link to original sources and summarize in new prose. Check licenses before importing any code, data or artwork. Keep ROMs, save files, traces and credentials local. Preserve the state format and existing save identities. An accuracy correction needs its own regression evidence before it becomes a performance baseline.

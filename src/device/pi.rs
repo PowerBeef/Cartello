@@ -40,6 +40,16 @@ pub fn read_regs(
 ) -> u32 {
     device::cop0::add_cycles(device, 20);
     let reg = (address & 0xFFFF) >> 2;
+    #[cfg(cartello_native)]
+    if matches!(reg as usize, PI_DRAM_ADDR_REG | PI_CART_ADDR_REG)
+        && let Some((dram, cart)) = crate::native::bus::rom_cursor(device)
+    {
+        return if reg as usize == PI_DRAM_ADDR_REG {
+            dram
+        } else {
+            cart
+        };
+    }
     match reg as usize {
         PI_RD_LEN_REG => 0x7F,
         PI_WR_LEN_REG => 0x7f - ((device.pi.regs[PI_WR_LEN_REG] >> 24) & 6),
@@ -50,6 +60,8 @@ pub fn read_regs(
 }
 
 fn dma_read(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    crate::native::bus::cancel_io(device, crate::native::bus::Client::Cartridge);
     let read = match cart_target(device.pi.regs[PI_CART_ADDR_REG]) {
         CartTarget::Rom => device::cart::rom::dma_read,
         CartTarget::Sc64 => device::cart::sc64::dma_read,
@@ -61,16 +73,28 @@ fn dma_read(device: &mut device::Device) {
     let dram_addr = device.pi.regs[PI_DRAM_ADDR_REG] & 0xFFFFFE;
     let mut length = (device.pi.regs[PI_RD_LEN_REG] & 0xFFFFFF) + 1;
 
+    #[cfg(cartello_native)]
+    crate::native::edges::event(device, 65, "PI_OUT", cart_addr, length, dram_addr);
     /* PI seems to treat the first 128 bytes differently, see https://n64brew.dev/wiki/Peripheral_Interface#Unaligned_DMA_transfer */
     if length >= 0x7f && (length & 1) != 0 {
         length += 1;
     }
 
     // check RDP before PI reads from RDRAM
+    #[cfg(cartello_native)]
+    crate::native::access(device, dram_addr as usize, length as usize);
     ui::video::check_rdram_read(dram_addr, length);
 
     let cycles = read(device, cart_addr, dram_addr, length);
 
+    #[cfg(cartello_native)]
+    crate::native::bus::request(
+        device,
+        crate::native::bus::Client::Cartridge,
+        device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] + cycles,
+        cycles,
+        u64::from(length),
+    );
     device::events::create_event(device, device::events::EVENT_TYPE_PI, cycles);
 
     /* Update PI_DRAM_ADDR_REG and PI_CART_ADDR_REG */
@@ -114,6 +138,8 @@ fn rom_dma(device: &mut device::Device, cart: u32, dram: u32, size: u32) -> u64 
         capacity + 128 + tail
     };
     if span != 0 {
+        #[cfg(cartello_native)]
+        crate::native::access(device, dram as usize, span as usize);
         check_dma_write(dram, span);
     }
     // Keep the common aligned transfer contiguous, including large DMAs.
@@ -175,9 +201,18 @@ fn check_dma_write(address: u32, length: u32) {
 }
 
 fn dma_write(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    crate::native::bus::cancel_io(device, crate::native::bus::Client::Cartridge);
     let cart = device.pi.regs[PI_CART_ADDR_REG] & !1;
     let dram = device.pi.regs[PI_DRAM_ADDR_REG] & 0xFFFFFE;
     let size = (device.pi.regs[PI_WR_LEN_REG] & 0xFFFFFF) + 1;
+    #[cfg(cartello_native)]
+    {
+        device.native.pi_requests += 1;
+        #[cfg(cartello_native)]
+        crate::native::edges::event(device, 65, "PI", cart, size, dram);
+        device.native.pi_bytes += u64::from(size);
+    }
 
     // Keep save media and flashcart commands on their original path.
     let peripheral = |device: &mut device::Device,
@@ -189,6 +224,8 @@ fn dma_write(device: &mut device::Device) {
         if length <= 0x80 {
             length = length.saturating_sub(dram & 7);
         }
+        #[cfg(cartello_native)]
+        crate::native::access(device, dram as usize, length as usize);
         check_dma_write(dram, length);
         let cycles = write(device, cart, dram, length);
         device.pi.regs[PI_DRAM_ADDR_REG] = (device.pi.regs[PI_DRAM_ADDR_REG] + length + 7) & !7;
@@ -202,6 +239,30 @@ fn dma_write(device: &mut device::Device) {
         CartTarget::Sc64 => peripheral(device, device::cart::sc64::dma_write),
         CartTarget::Unknown => peripheral(device, unknown_dma_write),
     };
+    #[cfg(cartello_native)]
+    crate::native::bus::request(
+        device,
+        crate::native::bus::Client::Cartridge,
+        device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] + cycles,
+        cycles,
+        (device.native.bus.traffic.rom.grants() * 8).max(u64::from(size)),
+    );
+    #[cfg(cartello_native)]
+    if matches!(cart_target(cart), CartTarget::Rom) {
+        device
+            .native
+            .bus
+            .traffic
+            .buffer_rom(device::bus::traffic::cartridge::Timing {
+                cart,
+                fetched: (size + 1) & !1,
+                page: 4 << (device.pi.regs[PI_BSD_DOM1_PGS_REG] & 15),
+                setup: 15 + device.pi.regs[PI_BSD_DOM1_LAT_REG],
+                halfword: 2
+                    + device.pi.regs[PI_BSD_DOM1_PWD_REG]
+                    + device.pi.regs[PI_BSD_DOM1_RLS_REG],
+            });
+    }
     device::events::create_event(device, device::events::EVENT_TYPE_PI, cycles);
     device.pi.regs[PI_STATUS_REG] |= PI_STATUS_DMA_BUSY
 }
@@ -244,6 +305,15 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
                 device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_PI);
             }
             if value & mask & PI_STATUS_RESET != 0 {
+                #[cfg(cartello_native)]
+                {
+                    if let Some((dram, cart)) = crate::native::bus::rom_cursor(device) {
+                        device.pi.regs[PI_DRAM_ADDR_REG] = dram;
+                        device.pi.regs[PI_CART_ADDR_REG] = cart;
+                    }
+                    crate::native::bus::cancel_io(device, crate::native::bus::Client::Cartridge);
+                    device::events::remove_event(device, device::events::EVENT_TYPE_PI);
+                }
                 device.pi.regs[PI_STATUS_REG] = 0
             }
         }
@@ -305,7 +375,39 @@ pub fn consume_latch(device: &mut device::Device) -> Option<u32> {
     Some(device.cart.latch)
 }
 
+// Single bus words and bulk transfers share a scheduler slot in v1.
+// Only completion of a DMA raises MI.PI. Never replace the outstanding
+// DMA deadline with the shorter IO timeout.
+pub fn start_io(device: &mut device::Device, domain: i32) {
+    device.pi.regs[PI_STATUS_REG] |= PI_STATUS_IO_BUSY;
+    #[cfg(cartello_native)]
+    crate::native::edges::event(
+        device,
+        65,
+        "PIO",
+        domain as u32,
+        device.pi.regs[PI_STATUS_REG],
+        0,
+    );
+    if device.pi.regs[PI_STATUS_REG] & PI_STATUS_DMA_BUSY == 0 {
+        let cycles = calculate_cycles(device, domain, 4);
+        device::events::create_event(device, device::events::EVENT_TYPE_PI, cycles);
+    }
+}
+
 pub fn dma_event(device: &mut device::Device) {
+    if device.pi.regs[PI_STATUS_REG] & PI_STATUS_DMA_BUSY == 0 {
+        device.pi.regs[PI_STATUS_REG] &= !PI_STATUS_IO_BUSY;
+        return;
+    }
+    #[cfg(cartello_native)]
+    if !crate::native::bus::complete_io(
+        device,
+        crate::native::bus::Client::Cartridge,
+        device::events::EVENT_TYPE_PI,
+    ) {
+        return;
+    }
     device.pi.regs[PI_STATUS_REG] &= !(PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY);
     device.pi.regs[PI_STATUS_REG] |= PI_STATUS_INTERRUPT;
 
@@ -339,8 +441,8 @@ fn unknown_dma_write(
     device::pi::calculate_cycles(device, 1, length)
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, cartello_native))]
+pub(crate) mod tests {
     use super::*;
     use device::memory::AccessSize;
 
@@ -371,6 +473,36 @@ mod tests {
         assert_eq!(ticks(2046, 16, 128) - ticks(0, 16, 128), 79);
         assert_eq!(ticks(0, 16, 8) - ticks(0, 16, 128), 12);
         assert_eq!(ticks(0, 1 << 20, 128), 12_449_792);
+    }
+
+    #[test]
+    fn pio_timeout_does_not_interrupt_or_steal_a_dma_deadline() {
+        let mut d = fixture();
+        let irq = |d: &device::Device| d.mi.regs[device::mi::MI_INTR_REG] & device::mi::MI_INTR_PI;
+        for domain in [1, 2] {
+            start_io(&mut d, domain);
+            assert_eq!(d.pi.regs[PI_STATUS_REG], PI_STATUS_IO_BUSY);
+            device::events::remove_event(&mut d, device::events::EVENT_TYPE_PI);
+            dma_event(&mut d);
+            assert_eq!(irq(&d), 0);
+            assert_eq!(d.pi.regs[PI_STATUS_REG], 0);
+        }
+        start(&mut d, 0);
+        write(&mut d, PI_WR_LEN_REG, 255);
+        let deadline = d.cpu.next_event_count;
+        start_io(&mut d, 1);
+        assert_eq!(d.cpu.next_event_count, deadline);
+        device::events::remove_event(&mut d, device::events::EVENT_TYPE_PI);
+        dma_event(&mut d);
+        assert_ne!(irq(&d), 0);
+        assert_eq!(d.pi.regs[PI_STATUS_REG], PI_STATUS_INTERRUPT);
+        start_io(&mut d, 2);
+        device::events::remove_event(&mut d, device::events::EVENT_TYPE_PI);
+        dma_event(&mut d);
+        assert_ne!(irq(&d), 0);
+        assert_eq!(d.pi.regs[PI_STATUS_REG], PI_STATUS_INTERRUPT);
+        write(&mut d, PI_STATUS_REG, PI_STATUS_CLR_INTR);
+        assert_eq!(irq(&d), 0);
     }
 
     #[test]
@@ -457,9 +589,9 @@ mod tests {
     // Compare the cost of adding 128 bytes to an established transfer.
     // Differencing the recorded minima cancels much of the fixed cost of
     // polling PI_STATUS. This is not an absolute interrupt timing test.
-    #[test]
-    #[ignore = "requires the external PI capture directory"]
-    fn cartridge_dma_captures_timing() {
+    #[cfg_attr(test, test)]
+    #[cfg_attr(test, ignore = "requires the external PI capture directory")]
+    pub(crate) fn cartridge_dma_captures_timing() {
         let data = std::path::PathBuf::from(std::env::var_os("CARTELLO_PI_CAPTURE").unwrap());
         let mut pi = Pi {
             regs: [0; PI_REGS_COUNT],
@@ -519,8 +651,21 @@ mod tests {
     #[test]
     #[ignore = "requires the external PI capture directory"]
     fn cartridge_dma_captures() {
+        compare_transfers(fixture());
+    }
+
+    #[cfg(cartello_native)]
+    pub(crate) fn native_captures(mib: u32) {
+        let mut d = device::Device::new(false);
+        d.rdram.size = mib << 20;
+        device::rdram::init(&mut d).unwrap();
+        d.cart.rom = (0..512).map(|i| i as u8).collect();
+        d.pi.regs[PI_BSD_DOM1_LAT_REG..=PI_BSD_DOM1_RLS_REG].copy_from_slice(&[64, 18, 7, 3]);
+        compare_transfers(d);
+    }
+
+    fn compare_transfers(mut d: Box<device::Device>) {
         let data = std::path::PathBuf::from(std::env::var_os("CARTELLO_PI_CAPTURE").unwrap());
-        let mut d = fixture();
         let mut differences = [0usize; 5];
         let mut mismatches = 0;
         for offset in (0..128).step_by(2) {

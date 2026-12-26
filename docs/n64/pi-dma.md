@@ -92,6 +92,8 @@ The headless register tests reproduced all 18,849 original mismatches in the com
 
 The [PI implementation](../../src/device/pi.rs) advances the cartridge by fetched halfwords. It accounts for a masked first block, an extra gap when a transfer starts in the last doubleword of a page and the short-transfer length readback. The RDP conflict check covers the destination span including holes. It runs once per nonempty transfer in the app. Headless tests omit that GPU call. The [ROM copy routine](../../src/device/cart/rom.rs) preserves untouched bytes and continues to honor overlay data. Save media and reverse transfers use their previous copy rules.
 
+In the [isolated native worker](native-bus.md#when-a-dma-becomes-visible), the same address calculations produce spans. A granted beat copies only the bytes available at that point. The CPU can observe the prefix before completion. Reset discards the undelivered suffix and cancels the pending interrupt event. The synthetic boundary check covers reset, the first-buffer gap and a competing video fetch. Separate polling checks sample both live cursors during the first two buffers. In-flight values remain a hypothesis even when the result and relative completion timing agree.
+
 Run `./macOS/build.sh test` for the small synthetic regressions. For the external sweep, set `CARTELLO_PI_CAPTURE` to the absolute path of the pinned project's `data` directory. From the Cartello checkout run the following in a Mac build shell with the usual Cargo cache.
 
 ```sh
@@ -100,6 +102,8 @@ export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr
 export CARGO_TARGET_DIR="${TMPDIR%/}/cartello-$(pwd | cksum | cut -d' ' -f1)-xcode"
 cargo test --locked --release --lib --no-default-features cartridge_dma_captures -- --ignored
 ```
+
+To repeat the same sweep against the native worker, leave `CARTELLO_PI_CAPTURE` set and run `python3 -B macOS/Tests/native_pi.py`. The [runner](../../macOS/Tests/native_pi.py) stages a digest-checked copy in a temporary folder, builds the isolated worker and checks both memory sizes. It exercises the [grant and interrupt path](native-bus.md#when-a-dma-becomes-visible) as well as the transfer layout. The timing sweep evaluates the shared incremental cost calculation separately.
 
 The optional test generates the input counter locally and reads the 64 capture files without running external code. It checks the 512-byte windows recorded by the original test. For a handful of long transfers the next write extends past that window. Bytes outside the capture cannot be verified against it.
 

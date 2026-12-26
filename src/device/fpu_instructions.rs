@@ -131,6 +131,24 @@ fn set_fd_s64(device: &mut device::Device, index: u32, value: i64) {
     device.cpu.cop1.fgr[index as usize] = value as u64
 }
 
+// Explicitly scope all controls, including flush, default NaN and traps.
+// The tests also use this sequence inside a synthetic host environment.
+macro_rules! scoped_fp {
+    ($instruction:literal) => {
+        concat!(
+            "mrs {saved_control}, fpcr\n",
+            "mrs {saved_status}, fpsr\n",
+            "msr fpcr, {control}\n",
+            "msr fpsr, xzr\n",
+            $instruction,
+            "\n",
+            "mrs {flags}, fpsr\n",
+            "msr fpsr, {saved_status}\n",
+            "msr fpcr, {saved_control}"
+        )
+    };
+}
+
 // Run exactly one instruction with the guest rounding mode. Rust's normal
 // arithmetic assumes round-to-nearest and cannot expose exception flags.
 // Keep FPCR/FPSR changes inside one asm block, including both restores.
@@ -144,14 +162,7 @@ macro_rules! fp_op {
         // traps, flush and default NaN for this operation. No calls or memory.
         unsafe {
             std::arch::asm!(
-                "mrs {saved_control}, fpcr",
-                "mrs {saved_status}, fpsr",
-                "msr fpcr, {control}",
-                "msr fpsr, xzr",
-                $instruction,
-                "mrs {flags}, fpsr",
-                "msr fpsr, {saved_status}",
-                "msr fpcr, {saved_control}",
+                scoped_fp!($instruction),
                 saved_control = out(reg) _,
                 saved_status = out(reg) _,
                 control = in(reg) control,
@@ -161,15 +172,18 @@ macro_rules! fp_op {
                 options(nomem, nostack, preserves_flags),
             );
         }
-        (result, flags as u32)
+        // FPSR bits IOC..IXC are reversed relative to FCSR cause bits.
+        (result, ((flags as u32) & 31).reverse_bits() >> 15)
     }};
 }
 
-// FPSR bits IOC..IXC have the reverse order from FCSR cause bits.
+#[cfg(cartello_native)]
+pub(crate) mod native;
+mod single;
+
 #[inline]
-fn finish<F: FpuFloat>(device: &mut device::Device, opcode: u32, mut result: F, flags: u32) {
+fn finish<F: FpuFloat>(device: &mut device::Device, opcode: u32, mut result: F, mut cause: u32) {
     let fcsr = device.cpu.cop1.fcr31;
-    let mut cause = (flags & 31).reverse_bits() >> 15;
     if cause & cop1::INVALID != 0 {
         result = F::QUIET_NAN;
     } else if cause & cop1::UNDERFLOW != 0 || result.is_tiny() {
@@ -310,6 +324,27 @@ fn float_to_int<F: FpuFloat, const LONG: bool>(
     opcode: u32,
     mode: u32,
 ) {
+    convert_integer::<F, LONG>(device, opcode, |input| {
+        let value = input.widen();
+        let rounded = match mode {
+            ROUND_NEAREST => value.round_ties_even(),
+            ROUND_TRUNC => value.trunc(),
+            ROUND_CEIL => value.ceil(),
+            _ => value.floor(),
+        };
+        (
+            rounded as i64,
+            if value != rounded { cop1::INEXACT } else { 0 },
+        )
+    })
+}
+
+#[inline(always)]
+fn convert_integer<F: FpuFloat, const LONG: bool>(
+    device: &mut device::Device,
+    opcode: u32,
+    round: impl FnOnce(F) -> (i64, u32),
+) {
     let input = F::get_fs(device, fs(opcode));
     // Large exponents can be rejected before rounding. Word overflow
     // between 2^31 and 2^32 still goes through the full conversion.
@@ -325,20 +360,11 @@ fn float_to_int<F: FpuFloat, const LONG: bool>(
         return;
     }
     device::cop0::add_cycles(device, 4);
-    let value = input.widen();
-    let rounded = match mode {
-        ROUND_NEAREST => value.round_ties_even(),
-        ROUND_TRUNC => value.trunc(),
-        ROUND_CEIL => value.ceil(),
-        _ => value.floor(),
-    };
-    let result = rounded as i64;
+    let (result, flags) = round(input);
     let cause = if !LONG && i32::try_from(result).is_err() {
         cop1::UNIMPLEMENTED
-    } else if value != rounded {
-        cop1::INEXACT
     } else {
-        0
+        flags
     };
     if !cop1::signal(device, cause) {
         if LONG {
@@ -375,15 +401,20 @@ pub fn c_cond<F: FpuFloat, const COND: u32>(device: &mut device::Device, opcode:
     let b = F::get_ft(device, ft(opcode));
     let order = a.compare(b);
     let invalid = order.is_none() && (COND & 8 != 0 || a.signaling_nan() || b.signaling_nan());
-    if cop1::signal(device, if invalid { cop1::INVALID } else { 0 }) {
-        return;
-    }
     let condition = match order {
         None => COND & 1 != 0,
         Some(Ordering::Equal) => COND & 2 != 0,
         Some(Ordering::Less) => COND & 4 != 0,
         Some(Ordering::Greater) => false,
     };
+    commit_condition(device, if invalid { cop1::INVALID } else { 0 }, condition);
+}
+
+#[inline]
+fn commit_condition(device: &mut device::Device, cause: u32, condition: bool) {
+    if cop1::signal(device, cause) {
+        return;
+    }
     if condition {
         device.cpu.cop1.fcr31 |= FCR31_CMP_BIT
     } else {
@@ -413,34 +444,40 @@ pub fn bc1tl(device: &mut device::Device, opcode: u32) {
 
 pub fn add_s(device: &mut device::Device, opcode: u32) {
     binary_op::<f32>(device, opcode, Binary::AddSub, |mode, a, b| {
-        fp_op!(
-            mode,
-            "fadd {result:s}, {a:s}, {b:s}",
-            a = vreg(a),
-            b = vreg(b)
-        )
+        single::add(mode, a, b).unwrap_or_else(|| {
+            fp_op!(
+                mode,
+                "fadd {result:s}, {a:s}, {b:s}",
+                a = vreg(a),
+                b = vreg(b)
+            )
+        })
     })
 }
 
 pub fn sub_s(device: &mut device::Device, opcode: u32) {
     binary_op::<f32>(device, opcode, Binary::AddSub, |mode, a, b| {
-        fp_op!(
-            mode,
-            "fsub {result:s}, {a:s}, {b:s}",
-            a = vreg(a),
-            b = vreg(b)
-        )
+        single::add(mode, a, -b).unwrap_or_else(|| {
+            fp_op!(
+                mode,
+                "fsub {result:s}, {a:s}, {b:s}",
+                a = vreg(a),
+                b = vreg(b)
+            )
+        })
     })
 }
 
 pub fn mul_s(device: &mut device::Device, opcode: u32) {
     binary_op::<f32>(device, opcode, Binary::Multiply, |mode, a, b| {
-        fp_op!(
-            mode,
-            "fmul {result:s}, {a:s}, {b:s}",
-            a = vreg(a),
-            b = vreg(b)
-        )
+        single::multiply(mode, a, b).unwrap_or_else(|| {
+            fp_op!(
+                mode,
+                "fmul {result:s}, {a:s}, {b:s}",
+                a = vreg(a),
+                b = vreg(b)
+            )
+        })
     })
 }
 
@@ -635,9 +672,7 @@ pub fn cvt_l_d(device: &mut device::Device, opcode: u32) {
 
 pub fn cvt_s_l(device: &mut device::Device, opcode: u32) {
     let input = get_fs_s64(device, fs(opcode));
-    int_to_float::<f32>(device, opcode, input, |mode, a| {
-        fp_op!(mode, "scvtf {result:s}, {a:x}", a = reg(a))
-    });
+    int_to_float::<f32>(device, opcode, input, single::from_integer);
 }
 
 pub fn cvt_d_l(device: &mut device::Device, opcode: u32) {
@@ -649,16 +684,13 @@ pub fn cvt_d_l(device: &mut device::Device, opcode: u32) {
 
 pub fn cvt_s_w(device: &mut device::Device, opcode: u32) {
     let input = i64::from(get_fs_s32(device, fs(opcode)));
-    int_to_float::<f32>(device, opcode, input, |mode, a| {
-        fp_op!(mode, "scvtf {result:s}, {a:x}", a = reg(a))
-    });
+    int_to_float::<f32>(device, opcode, input, single::from_integer);
 }
 
 pub fn cvt_d_w(device: &mut device::Device, opcode: u32) {
     let input = i64::from(get_fs_s32(device, fs(opcode)));
-    int_to_float::<f64>(device, opcode, input, |mode, a| {
-        fp_op!(mode, "scvtf {result:d}, {a:x}", a = reg(a))
-    });
+    // All signed words are exactly representable in binary64.
+    int_to_float::<f64>(device, opcode, input, |_, a| (f64::from(a as i32), 0));
 }
 
 #[cfg(test)]
@@ -710,6 +742,50 @@ mod tests {
     }
 
     const FD4: u32 = 4 << 6;
+
+    #[test]
+    fn arm64_fp_scope_isolates_host_flush_and_sticky_flags() {
+        // Exercise a nonempty FPSR. Changing just FZ must
+        // still install a clean FPCR so an exact subnormal survives.
+        let sticky = (1u64 << 27) | 0x1f; // QC and cumulative exceptions
+        for host in [0u64, 1 << 24, 1 << 25, 3 << 22] {
+            let (control_after, status_after, flags): (u64, u64, u64);
+            let result: f32;
+            // SAFETY: synthetic and original thread states are both scoped
+            // within the asm block. No call, memory access or Rust FP
+            // operation can see the temporary environment.
+            unsafe {
+                std::arch::asm!(
+                    "mrs {outer_control}, fpcr",
+                    "mrs {outer_status}, fpsr",
+                    "msr fpcr, {host}",
+                    "msr fpsr, {sticky}",
+                    scoped_fp!("fmul {result:s}, {a:s}, {b:s}"),
+                    "mrs {control_after}, fpcr",
+                    "mrs {status_after}, fpsr",
+                    "msr fpcr, {outer_control}",
+                    "msr fpsr, {outer_status}",
+                    outer_control = out(reg) _,
+                    outer_status = out(reg) _,
+                    host = in(reg) host,
+                    sticky = in(reg) sticky,
+                    control = in(reg) 0u64,
+                    saved_control = out(reg) _,
+                    saved_status = out(reg) _,
+                        flags = lateout(reg) flags,
+                    control_after = lateout(reg) control_after,
+                    status_after = lateout(reg) status_after,
+                    result = lateout(vreg) result,
+                    a = in(vreg) f32::MIN_POSITIVE,
+                    b = in(vreg) 0.5f32,
+                    options(nomem, nostack, preserves_flags),
+                );
+            }
+            assert_eq!((control_after, status_after), (host, sticky));
+            assert_eq!(result.to_bits(), 0x0040_0000);
+            assert_eq!(flags & 31, 0);
+        }
+    }
 
     #[test]
     fn arithmetic_rounding_and_host_fp_state() {

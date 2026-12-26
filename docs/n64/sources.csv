@@ -3,10 +3,14 @@ CPU and memory,COP1 comparison case,N64brew's comparison table,Community researc
 CPU and memory,COP1 comparison case,raw encoding notes,Community research,N64brew,COP1#Floating_Point_Numbers,oldid=5933,https://n64brew.dev/wiki/COP1#Floating_Point_Numbers,cpu-memory.md
 CPU and memory,COP1 comparison case,NEC VR4300 manual,Processor manual,NEC,VR4300-Users-Manual.pdf,VR4300,https://n64brew.dev/wiki/File:VR4300-Users-Manual.pdf,cpu-memory.md | README.md
 CPU and memory,COP1 comparison case,guest comparison tests,Guest tests,thelemmy/nemu64-test,src/tests/cop1/compares.rs,4e5d72c7503639f60bd2d6268d6b09d7ee2f045b,https://github.com/thelemmy/nemu64-test/blob/4e5d72c7503639f60bd2d6268d6b09d7ee2f045b/src/tests/cop1/compares.rs,cpu-memory.md
-CPU and memory,"Cache, RDRAM and clocks",RDRAM,Community research,N64brew,RDRAM,oldid=5944,https://n64brew.dev/wiki/RDRAM,cpu-memory.md | io.md
-CPU and memory,"Cache, RDRAM and clocks",RI,Community research,N64brew,RDRAM_Interface,oldid=5302,https://n64brew.dev/wiki/RDRAM_Interface,cpu-memory.md | io.md
-CPU and memory,"Cache, RDRAM and clocks",SysAD,Community research,N64brew,SysAD_Interface,oldid=5037,https://n64brew.dev/wiki/SysAD_Interface,cpu-memory.md
-CPU and memory,"Cache, RDRAM and clocks",VR4300 implementation notes,Community research,N64brew,VR4300,oldid=5928,https://n64brew.dev/wiki/VR4300,cpu-memory.md
+CPU and memory,"Cache, RDRAM and clocks",Nintendo 64 Architecture,Architecture overview,Rodrigo Copetti,Nintendo 64,,https://www.copetti.org/writings/consoles/nintendo-64/,native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",Restart during a cache refill,Processor manual,NEC,U10504EJ7V0UMJ1.pdf#page=280,VR4300,https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=280,native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",Block request addresses,Processor manual,NEC,U10504EJ7V0UMJ1.pdf#page=289,VR4300,https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=289,native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",Subblock ordering,Processor manual,NEC,U10504EJ7V0UMJ1.pdf#page=339,VR4300,https://n64dev.org/p/U10504EJ7V0UMJ1.pdf#page=339,native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",RDRAM,Community research,N64brew,RDRAM,oldid=5944,https://n64brew.dev/wiki/RDRAM,cpu-memory.md | io.md | native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",RI,Community research,N64brew,RDRAM_Interface,oldid=5302,https://n64brew.dev/wiki/RDRAM_Interface,cpu-memory.md | io.md | native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",SysAD,Community research,N64brew,SysAD_Interface,oldid=5037,https://n64brew.dev/wiki/SysAD_Interface,cpu-memory.md | native-bus.md
+CPU and memory,"Cache, RDRAM and clocks",VR4300 implementation notes,Community research,N64brew,VR4300,oldid=5928,https://n64brew.dev/wiki/VR4300,cpu-memory.md | native-bus.md
 CPU and memory,"Cache, RDRAM and clocks",SDK invalidation,SDK contract,Nintendo 64 SDK,n64man/os/osInvalDCache.htm,man-v5-1,https://ultra64.ca/files/documentation/online-manuals/man-v5-1/n64man/os/osInvalDCache.htm,cpu-memory.md
 CPU and memory,"Cache, RDRAM and clocks",RDK cache tests,Guest tests,n64brew/realitydevkit,tests/test_cache.c,db6698d2dcf744353053bdfde152761b6e0e3275,https://github.com/n64brew/realitydevkit/blob/db6698d2dcf744353053bdfde152761b6e0e3275/tests/test_cache.c,cpu-memory.md
 CPU and memory,"Cache, RDRAM and clocks",assembly timing,Guest timing,pdrome/n64-asm-timing,,,https://github.com/pdrome/n64-asm-timing,cpu-memory.md
@@ -182,7 +186,7 @@ Interfaces and saves,"SI, PIF and Joybus",Probe code,Reconstructed SDK,n64decomp
 Interfaces and saves,"SI, PIF and Joybus",the controller read code,Reconstructed SDK,n64decomp/libreultra,src/io/contreaddata.c,1aca5c13ca041cef86f8dc194b727361dad9c09b,https://github.com/n64decomp/libreultra/blob/1aca5c13ca041cef86f8dc194b727361dad9c09b/src/io/contreaddata.c,io.md
 Interfaces and saves,Start with the physical address,AI,Community research,N64brew,Audio_Interface,oldid=5924,https://n64brew.dev/wiki/Audio_Interface,io.md
 Interfaces and saves,Start with the physical address,Game Pak ROM window,Community research,N64brew,Game_Pak,oldid=5144,https://n64brew.dev/wiki/Game_Pak,io.md
-Interfaces and saves,Start with the physical address,MI,Community research,N64brew,MIPS_Interface,oldid=5753,https://n64brew.dev/wiki/MIPS_Interface,io.md
+Interfaces and saves,Start with the physical address,MI,Community research,N64brew,MIPS_Interface,oldid=5753,https://n64brew.dev/wiki/MIPS_Interface,io.md | native-bus.md
 Interfaces and saves,Start with the physical address,PIF RAM,Community research,N64brew,PIF-NUS#RAM-based_communication_protocol,oldid=5759,https://n64brew.dev/wiki/PIF-NUS#RAM-based_communication_protocol,io.md
 Interfaces and saves,Start with the physical address,PI,Community research,N64brew,Parallel_Interface,oldid=5761,https://n64brew.dev/wiki/Parallel_Interface,io.md
 Interfaces and saves,Start with the physical address,SP DMEM and IMEM,Community research,N64brew,Reality_Signal_Processor,oldid=4813,https://n64brew.dev/wiki/Reality_Signal_Processor,io.md
@@ -219,8 +223,8 @@ PI DMA,What the files measure,wiki summary,Community research,N64brew,Parallel_I
 "RSP, RDP and VI",RSP,RSPL,Homebrew tooling,HailToDodongo/rspl,Readme.md,23d6b446036282131c13f2733b41329acd7f0742,https://github.com/HailToDodongo/rspl/blob/23d6b446036282131c13f2733b41329acd7f0742/Readme.md,rcp.md
 "RSP, RDP and VI",RSP,F3DEX2,Microcode reference,Mr-Wiseguy/f3dex2,README.md,bd31393fd02b89e024b043c8c50c9a5a10143fb6,https://github.com/Mr-Wiseguy/f3dex2/blob/bd31393fd02b89e024b043c8c50c9a5a10143fb6/README.md,rcp.md
 "RSP, RDP and VI",RSP,the core,Community research,N64brew,Reality_Signal_Processor/CPU_Core,oldid=5539,https://n64brew.dev/wiki/Reality_Signal_Processor/CPU_Core,rcp.md
-"RSP, RDP and VI",RSP,pipeline observations,Community research,N64brew,Reality_Signal_Processor/CPU_Pipeline,oldid=5618,https://n64brew.dev/wiki/Reality_Signal_Processor/CPU_Pipeline,rcp.md
-"RSP, RDP and VI",RSP,SP registers,Community research,N64brew,Reality_Signal_Processor/Interface,oldid=5376,https://n64brew.dev/wiki/Reality_Signal_Processor/Interface,rcp.md | io.md
+"RSP, RDP and VI",RSP,pipeline observations,Community research,N64brew,Reality_Signal_Processor/CPU_Pipeline,oldid=5618,https://n64brew.dev/wiki/Reality_Signal_Processor/CPU_Pipeline,rcp.md | native-bus.md
+"RSP, RDP and VI",RSP,SP registers,Community research,N64brew,Reality_Signal_Processor/Interface,oldid=5376,https://n64brew.dev/wiki/Reality_Signal_Processor/Interface,rcp.md | io.md | native-bus.md
 "RSP, RDP and VI",RSP,RDK queue profiler,API reference,n64brew/realitydevkit,include/rspq_profile.h,db6698d2dcf744353053bdfde152761b6e0e3275,https://github.com/n64brew/realitydevkit/blob/db6698d2dcf744353053bdfde152761b6e0e3275/include/rspq_profile.h,rcp.md
 "RSP, RDP and VI",RSP,RDK queue tests,Guest tests,n64brew/realitydevkit,tests/test_rspq.c,db6698d2dcf744353053bdfde152761b6e0e3275,https://github.com/n64brew/realitydevkit/blob/db6698d2dcf744353053bdfde152761b6e0e3275/tests/test_rspq.c,rcp.md
 "RSP, RDP and VI",RSP,r64emu's RSP notes,Emulator notes,rasky/r64emu,doc/rsp.md,5d95a7cacbcae483d1a3f4865297813843c1e26e,https://github.com/rasky/r64emu/blob/5d95a7cacbcae483d1a3f4865297813843c1e26e/doc/rsp.md,rcp.md

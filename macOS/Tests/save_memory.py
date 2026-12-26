@@ -44,9 +44,8 @@ def measure(app, root, command):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=APP)
-    args = parser.parse_args()
+    parser.parse_args()
     for mode in (LOAD, SAVE):
         print("24 disk loads" if mode == LOAD else "24 paused saves", flush=True)
         with TemporaryDirectory() as folder:
-            measure(args.app.resolve(), Path(folder), mode)
+            measure(APP, Path(folder), mode)

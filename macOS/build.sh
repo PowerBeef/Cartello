@@ -35,11 +35,15 @@ if [[ ${CARTELLO_DEV_SERVICES:-0} == 1 ]]; then
     [[ $variant == internal ]] || { echo "Developer services require the internal build." >&2; exit 1; }
     features+=(--features netplay,achievements,dev-usb)
 fi
-if [[ $# -gt 1 || ! ${1:-} =~ ^(swift|test|benchmark)?$ ]]; then
-    echo "Usage: $0 [internal|profile] [swift|test|benchmark]" >&2
+if [[ $# -gt 1 || ! ${1:-} =~ ^(swift|test|benchmark|benchmark-cpu)?$ ]]; then
+    echo "Usage: $0 [internal|profile] [swift|test|benchmark|benchmark-cpu]" >&2
     exit 1
 fi
 mkdir -p "$out"
+if [[ ${1:-} == benchmark-cpu ]]; then
+    cargo test --locked --release --lib "${features[@]}" device::cpu::bench:: -- --ignored --nocapture --test-threads=1
+    exit
+fi
 if [[ ${1:-} == benchmark ]]; then
     cargo test --locked --release --lib "${features[@]}" vector_kernel_timing -- --ignored --nocapture
     exit

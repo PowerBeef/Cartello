@@ -1,7 +1,7 @@
 use crate::{device, savestates};
 
 pub const COP0_INDEX_REG: usize = 0;
-const COP0_RANDOM_REG: usize = 1;
+pub(super) const COP0_RANDOM_REG: usize = 1;
 pub const COP0_ENTRYLO0_REG: usize = 2;
 pub const COP0_ENTRYLO1_REG: usize = 3;
 pub const COP0_CONTEXT_REG: usize = 4;
@@ -106,14 +106,10 @@ pub struct Cop0 {
     pub instrs: [fn(&mut device::Device, u32); 32],
     #[serde(skip, default = "savestates::default_instructions")]
     pub instrs2: [fn(&mut device::Device, u32); 64],
-    #[serde(serialize_with = "savestates::serialize_sorted_map")]
-    pub tlb_lut_r: rustc_hash::FxHashMap<u64, device::tlb::TlbLut>,
-    #[serde(serialize_with = "savestates::serialize_sorted_map")]
-    pub tlb_lut_w: rustc_hash::FxHashMap<u64, device::tlb::TlbLut>,
+    pub tlb_lut_r: device::tlb::LegacyMap,
+    pub tlb_lut_w: device::tlb::LegacyMap,
     #[serde(skip)]
-    pub tlb_cache_r: device::tlb::TlbCache,
-    #[serde(skip)]
-    pub tlb_cache_w: device::tlb::TlbCache,
+    pub translations: device::tlb::Translations,
     pub tlb_entries: [device::tlb::TlbEntry; 32],
     pub is_event: bool,
 }
@@ -151,6 +147,37 @@ fn count_forwards_then_wraps_without_clearing_timer_pending() {
     assert_ne!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
     set_control_registers(&mut d, COP0_COMPARE_REG as u32, 0);
     assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+}
+
+#[test]
+fn compare_deadline_and_pending_irq_survive_cpu_state_restore() {
+    use device::events::{EVENT_TYPE_COMPARE, get_event};
+    let mut d = device::Device::new(false);
+    init(&mut d);
+    let roundtrip = |d: &mut device::Device| {
+        let bytes = postcard::to_stdvec(&d.cpu).unwrap();
+        d.cpu = postcard::from_bytes(&bytes).unwrap();
+    };
+    for target in [0, 1, 0x8000_0000, u32::MAX] {
+        set_control_registers(&mut d, COP0_COMPARE_REG as u32, u64::from(target));
+        let start = target.wrapping_sub(4);
+        set_control_registers(&mut d, COP0_COUNT_REG as u32, u64::from(start));
+        add_cycles(&mut d, 2);
+        roundtrip(&mut d);
+        let deadline = (u64::from(start) + 4) << 1;
+        assert_eq!(get_event(&d, EVENT_TYPE_COMPARE).unwrap().count, deadline);
+        assert_eq!(d.cpu.next_event_count, deadline);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+        add_cycles(&mut d, 9);
+        device::events::trigger_event(&mut d);
+        set_control_registers(&mut d, COP0_COUNT_REG as u32, 17);
+        add_cycles(&mut d, 2);
+        roundtrip(&mut d);
+        assert_ne!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+        set_control_registers(&mut d, COP0_COMPARE_REG as u32, 17);
+        assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP7, 0);
+        assert_eq!(d.cpu.next_event_count, (COMPARE_WRAP_PERIOD + 17) << 1);
+    }
 }
 
 #[test]
@@ -335,6 +362,15 @@ fn tlbp(device: &mut device::Device, _opcode: u32) {
 }
 
 fn eret(device: &mut device::Device, _opcode: u32) {
+    #[cfg(cartello_native)]
+    crate::native::edges::event(
+        device,
+        1,
+        "ERET",
+        device.cpu.pc as u32,
+        device.cpu.cop0.regs[COP0_EPC_REG] as u32,
+        0,
+    );
     add_cycles(device, 1);
     if device.cpu.cop0.regs[COP0_STATUS_REG] & COP0_STATUS_ERL != 0 {
         device.cpu.pc = device.cpu.cop0.regs[COP0_ERROREPC_REG];
@@ -390,9 +426,16 @@ fn set_control_registers(device: &mut device::Device, index: u32, mut data: u64)
             // COUNT starts advancing one tick after the transfer. The
             // immediately following MFC0 sees the forwarded write value.
             let written = data as u32;
+            #[cfg(cartello_native)]
+            crate::native::edges::event(device, 1, "COUNT", written, 0, 0);
             data = u64::from(written.wrapping_sub(1)) << 1;
             device.cpu.cop0.count_forward = Some(data + 1);
             let old_count = device.cpu.cop0.regs[COP0_COUNT_REG];
+            #[cfg(cartello_native)]
+            {
+                crate::native::bus::observe(device);
+                device.native.bus.rebase(old_count, data);
+            }
             device.memory.writes.rebase(old_count, data);
             device::events::translate_events(device, old_count, data);
             device::rdp::rebase_clock(device, data);
@@ -440,14 +483,24 @@ fn schedule_compare_event(device: &mut device::Device, compare: u64, current_cou
 }
 
 pub fn compare_event(device: &mut device::Device) {
-    device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] |= device::cop0::COP0_CAUSE_IP7;
+    // Keep the v1 deadline (including one decoded from a public state).
+    // ares v148 recognizes an upward crossing from strictly below the
+    // target. Wrap to zero cannot make that edge. This is a native worker
+    // comparison policy pending a console measurement. Neither Count nor
+    // a skipped edge can acknowledge a previously latched timer.
+    let match_edge = !cfg!(cartello_native) || device.cpu.cop0.regs[COP0_COMPARE_REG] as u32 != 0;
+    if match_edge {
+        device.cpu.cop0.regs[COP0_CAUSE_REG] |= COP0_CAUSE_IP7;
+    }
 
     device::events::create_event_at(
         device,
         device::events::EVENT_TYPE_COMPARE,
         device.cpu.next_event_count + (COMPARE_WRAP_PERIOD << 1),
     );
-    device::exceptions::check_pending_interrupts(device);
+    if match_edge {
+        device::exceptions::check_pending_interrupts(device);
+    }
 }
 
 // Random advances per instruction, independently of COUNT writes,

@@ -1,4 +1,5 @@
 use crate::device;
+#[cfg(not(cartello_native))]
 use crate::ui;
 
 const SP_MEM_ADDR_REG: usize = 0;
@@ -6,7 +7,7 @@ const SP_DRAM_ADDR_REG: usize = 1;
 const SP_RD_LEN_REG: usize = 2;
 const SP_WR_LEN_REG: usize = 3;
 pub const SP_STATUS_REG: usize = 4;
-const SP_DMA_FULL_REG: usize = 5;
+pub(crate) const SP_DMA_FULL_REG: usize = 5;
 const SP_DMA_BUSY_REG: usize = 6;
 pub const SP_SEMAPHORE_REG: usize = 7;
 pub const SP_REGS_COUNT: usize = 8;
@@ -21,7 +22,7 @@ const SP_STATUS_BROKE: u32 = 1 << 1;
 const SP_STATUS_DMA_BUSY: u32 = 1 << 2;
 const SP_STATUS_DMA_FULL: u32 = 1 << 3;
 //const SP_STATUS_IO_FULL: u32 = 1 << 4;
-const SP_STATUS_SSTEP: u32 = 1 << 5;
+pub(crate) const SP_STATUS_SSTEP: u32 = 1 << 5;
 const SP_STATUS_INTR_BREAK: u32 = 1 << 6;
 const SP_STATUS_SIG0: u32 = 1 << 7;
 const SP_STATUS_SIG1: u32 = 1 << 8;
@@ -89,19 +90,6 @@ pub struct Rsp {
     pub pending_status: u32,
 }
 
-pub fn read_mem_fast(
-    device: &device::Device,
-    address: u64,
-    _access_size: device::memory::AccessSize,
-) -> u32 {
-    let masked_address = address as usize & RSP_MEM_MASK;
-    u32::from_be_bytes(
-        device.rsp.mem[masked_address..masked_address + 4]
-            .try_into()
-            .unwrap(),
-    )
-}
-
 pub fn read_mem(
     device: &mut device::Device,
     address: u64,
@@ -118,6 +106,11 @@ pub fn read_mem(
         },
     );
 
+    #[cfg(cartello_native)]
+    {
+        crate::native::signal::sync(device);
+        crate::native::bus::observe(device);
+    }
     let masked_address = address as usize & RSP_MEM_MASK;
     u32::from_be_bytes(
         device.rsp.mem[masked_address..masked_address + 4]
@@ -127,6 +120,11 @@ pub fn read_mem(
 }
 
 pub fn write_mem(device: &mut device::Device, address: u64, value: u32, _mask: u32) {
+    #[cfg(cartello_native)]
+    {
+        crate::native::signal::sync(device);
+        crate::native::bus::observe(device);
+    }
     let masked_address = address as usize & RSP_MEM_MASK;
     let mut data = u32::from_be_bytes(
         device.rsp.mem[masked_address..masked_address + 4]
@@ -145,95 +143,103 @@ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, _mask: u
     // SH/SB are broken: They overwrite the whole 32 bit, filling everything that isn't written with zeroes
 }
 
-fn do_dma(device: &mut device::Device, dma: RspDma) {
+fn do_dma(device: &mut device::Device, dma: RspDma, start: u64) {
     let l = dma.length;
 
     let length = ((l & 0xfff) | 7) + 1;
     let count = ((l >> 12) & 0xff) + 1;
-    let skip = (l >> 20) & 0xff8;
+    #[cfg(cartello_native)]
+    {
+        device.native.sp_transfers += 1;
+        device.native.bus.begin(dma);
+    }
+    #[cfg(not(cartello_native))]
+    {
+        let skip = (l >> 20) & 0xff8;
 
-    let mut mem_addr = dma.memaddr & 0xff8;
-    let mut dram_addr = dma.dramaddr & 0xfffff8;
-    let offset = dma.memaddr & 0x1000;
+        let mut mem_addr = dma.memaddr & 0xff8;
+        let mut dram_addr = dma.dramaddr & 0xfffff8;
+        let offset = dma.memaddr & 0x1000;
 
-    let dram_length = count * (length + skip) - skip;
-    if dma.dir == DmaDir::Read {
-        // SP read DMA: DMEM/IMEM -> RDRAM
-        ui::video::check_rdram_write(dram_addr, dram_length);
-        let mut j = 0;
-        while j < count {
-            let mut i = 0;
-            while i < length {
-                let data = u32::from_be_bytes(
-                    device.rsp.mem[(offset + (mem_addr & 0xFFF)) as usize
-                        ..(offset + (mem_addr & 0xFFF)) as usize + 4]
-                        .try_into()
-                        .unwrap(),
-                );
-                device
-                    .rdram
-                    .mem
-                    .get_mut(dram_addr as usize..dram_addr as usize + 4)
-                    .unwrap_or(&mut [0; 4])
-                    .copy_from_slice(&data.to_ne_bytes());
-                mem_addr += 4;
-                dram_addr += 4;
-                i += 4;
-            }
-            dram_addr += skip;
-            j += 1;
-        }
-    } else {
-        ui::video::check_rdram_read(dram_addr, dram_length);
-        let mut j = 0;
-        while j < count {
-            let mut i = 0;
-            while i < length {
-                let data = u32::from_ne_bytes(
+        let dram_length = count * (length + skip) - skip;
+        if dma.dir == DmaDir::Read {
+            // SP read DMA: DMEM/IMEM -> RDRAM
+            ui::video::check_rdram_write(dram_addr, dram_length);
+            let mut j = 0;
+            while j < count {
+                let mut i = 0;
+                while i < length {
+                    let data = u32::from_be_bytes(
+                        device.rsp.mem[(offset + (mem_addr & 0xFFF)) as usize
+                            ..(offset + (mem_addr & 0xFFF)) as usize + 4]
+                            .try_into()
+                            .unwrap(),
+                    );
                     device
                         .rdram
                         .mem
-                        .get(dram_addr as usize..dram_addr as usize + 4)
-                        .unwrap_or(&[0; 4])
-                        .try_into()
-                        .unwrap_or_default(),
-                );
-
-                if offset != 0 {
-                    // imem being updated
-                    device.rsp.cpu.instructions[((mem_addr & 0xFFF) / 4) as usize] =
-                        device::rsp_cpu::decode_opcode(device, data);
+                        .get_mut(dram_addr as usize..dram_addr as usize + 4)
+                        .unwrap_or(&mut [0; 4])
+                        .copy_from_slice(&data.to_ne_bytes());
+                    mem_addr += 4;
+                    dram_addr += 4;
+                    i += 4;
                 }
-                device.rsp.mem[(offset + (mem_addr & 0xFFF)) as usize
-                    ..(offset + (mem_addr & 0xFFF)) as usize + 4]
-                    .copy_from_slice(&data.to_be_bytes());
-                mem_addr += 4;
-                dram_addr += 4;
-                i += 4;
+                dram_addr += skip;
+                j += 1;
             }
-            dram_addr += skip;
-            j += 1;
+        } else {
+            ui::video::check_rdram_read(dram_addr, dram_length);
+            let mut j = 0;
+            while j < count {
+                let mut i = 0;
+                while i < length {
+                    let data = u32::from_ne_bytes(
+                        device
+                            .rdram
+                            .mem
+                            .get(dram_addr as usize..dram_addr as usize + 4)
+                            .unwrap_or(&[0; 4])
+                            .try_into()
+                            .unwrap_or_default(),
+                    );
+
+                    if offset != 0 {
+                        // imem being updated
+                        device.rsp.cpu.instructions[((mem_addr & 0xFFF) / 4) as usize] =
+                            device::rsp_cpu::decode_opcode(device, data);
+                    }
+                    device.rsp.mem[(offset + (mem_addr & 0xFFF)) as usize
+                        ..(offset + (mem_addr & 0xFFF)) as usize + 4]
+                        .copy_from_slice(&data.to_be_bytes());
+                    mem_addr += 4;
+                    dram_addr += 4;
+                    i += 4;
+                }
+                dram_addr += skip;
+                j += 1;
+            }
         }
+        device.rsp.regs[SP_MEM_ADDR_REG] = (mem_addr & 0xfff) + (dma.memaddr & 0x1000);
+        device.rsp.regs[SP_DRAM_ADDR_REG] = dram_addr;
+        device.rsp.regs[SP_RD_LEN_REG] = 0xff8;
+        device.rsp.regs[SP_WR_LEN_REG] = 0xff8;
     }
-    device.rsp.regs[SP_MEM_ADDR_REG] = (mem_addr & 0xfff) + (dma.memaddr & 0x1000);
-    device.rsp.regs[SP_DRAM_ADDR_REG] = dram_addr;
-    device.rsp.regs[SP_RD_LEN_REG] = 0xff8;
-    device.rsp.regs[SP_WR_LEN_REG] = 0xff8;
 
     let rsp_cycles = if device.rsp.cpu.running {
         device::rsp_cpu::elapsed_cpu_cycles(device)
     } else {
         0
     };
-    device::events::create_event(
+    device::events::create_event_at(
         device,
         device::events::EVENT_TYPE_SPDMA,
-        rsp_cycles + dma_cycles(dma.dir, count as u64, length as u64),
+        start + rsp_cycles + dma_cycles(dma.dir, count as u64, length as u64),
     );
 }
 
 // based on n64-systembench
-fn dma_cycles(dir: DmaDir, count: u64, length: u64) -> u64 {
+pub(super) fn dma_cycles(dir: DmaDir, count: u64, length: u64) -> u64 {
     let (row, min_row) = if dir == DmaDir::Read {
         // DMEM/IMEM -> RDRAM
         (length * 217 / 1000, 15)
@@ -251,6 +257,15 @@ fn fifo_push(device: &mut device::Device, dir: DmaDir) {
 
     device.rsp.cpu.sync_point = true;
 
+    #[cfg(cartello_native)]
+    {
+        for (index, pending) in device.native.bus.staged.iter_mut().enumerate() {
+            if let Some(value) = pending.take() {
+                device.rsp.regs[index] = value;
+            }
+        }
+        device.native.bus.queued += u64::from(device.rsp.regs[SP_DMA_BUSY_REG] != 0);
+    }
     if device.rsp.regs[SP_DMA_BUSY_REG] != 0 {
         device.rsp.fifo[1].dir = dir;
         if dir == DmaDir::Read {
@@ -274,11 +289,32 @@ fn fifo_push(device: &mut device::Device, dir: DmaDir) {
         device.rsp.regs[SP_DMA_BUSY_REG] = 1;
         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_DMA_BUSY;
 
-        do_dma(device, device.rsp.fifo[0])
+        #[cfg(cartello_native)]
+        let start = crate::native::signal::time(device);
+        #[cfg(not(cartello_native))]
+        let start = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+        do_dma(device, device.rsp.fifo[0], start)
     }
 }
 
+#[cfg(cartello_native)]
+pub(crate) fn prepare_next(d: &mut device::Device) {
+    d.native.bus.preparing = Some(d.rsp.fifo[1]);
+    d.rsp.regs[SP_DMA_FULL_REG] = 0;
+    d.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_DMA_FULL;
+}
+
 pub fn fifo_pop(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    {
+        crate::native::bus::finish(device);
+        if let Some(next) = device.native.bus.preparing.take() {
+            // A third descriptor may already occupy the visible queue.
+            device.rsp.fifo[0] = next;
+            let start = device.cpu.events[device::events::EVENT_TYPE_SPDMA].count;
+            return do_dma(device, next, start);
+        }
+    }
     if device.rsp.regs[SP_DMA_FULL_REG] != 0 {
         device.rsp.fifo[0].dir = device.rsp.fifo[1].dir;
         device.rsp.fifo[0].length = device.rsp.fifo[1].length;
@@ -287,7 +323,11 @@ pub fn fifo_pop(device: &mut device::Device) {
         device.rsp.regs[SP_DMA_FULL_REG] = 0;
         device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_DMA_FULL;
 
-        do_dma(device, device.rsp.fifo[0])
+        #[cfg(cartello_native)]
+        let start = device.cpu.events[device::events::EVENT_TYPE_SPDMA].count;
+        #[cfg(not(cartello_native))]
+        let start = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+        do_dma(device, device.rsp.fifo[0], start)
     } else {
         device.rsp.regs[SP_DMA_BUSY_REG] = 0;
         device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_DMA_BUSY;
@@ -309,6 +349,14 @@ pub fn read_regs(
         device::cop0::add_cycles(device, 20);
     }
     let reg = (address & 0xFFFF) >> 2;
+    #[cfg(cartello_native)]
+    {
+        crate::native::signal::sync(device);
+        crate::native::bus::observe(device);
+        if let Some(value) = device.native.bus.progress(reg as usize) {
+            return value;
+        }
+    }
     match reg as usize {
         SP_STATUS_REG => {
             let value = device.rsp.regs[reg as usize]
@@ -340,9 +388,13 @@ pub fn read_regs(
 }
 
 pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u32) {
+    #[cfg(cartello_native)]
+    crate::native::bus::observe(device);
     let reg = (address & 0xFFFF) >> 2;
     match reg as usize {
         SP_STATUS_REG => {
+            #[cfg(cartello_native)]
+            crate::native::edges::sp(device, "SP", value, device.rsp.cpu.running);
             if device.rsp.cpu.running {
                 device.rsp.pending_status = value;
                 device.rsp.cpu.sync_point = true;
@@ -350,6 +402,17 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
                 apply_pending_status(device);
                 update_sp_status(device, value)
             }
+        }
+        #[cfg(cartello_native)]
+        SP_MEM_ADDR_REG | SP_DRAM_ADDR_REG => {
+            let i = reg as usize;
+            let staging = device.native.bus.staged[i].get_or_insert(device.rsp.regs[i]);
+            device::memory::masked_write_32(staging, value, mask);
+            *staging &= if i == SP_MEM_ADDR_REG {
+                0x1ff8
+            } else {
+                0xfffff8
+            };
         }
         SP_RD_LEN_REG => {
             device::memory::masked_write_32(&mut device.rsp.regs[reg as usize], value, mask);
@@ -372,10 +435,14 @@ pub fn read_regs2(
     _access_size: device::memory::AccessSize,
 ) -> u32 {
     device::cop0::add_cycles(device, 20);
+    #[cfg(cartello_native)]
+    crate::native::signal::sync(device);
     device.rsp.regs2[((address & 0xFFFF) >> 2) as usize]
 }
 
 pub fn write_regs2(device: &mut device::Device, address: u64, value: u32, mask: u32) {
+    #[cfg(cartello_native)]
+    crate::native::signal::sync(device);
     let reg = (address & 0xFFFF) >> 2;
     match reg as usize {
         SP_PC_REG => {
@@ -384,6 +451,10 @@ pub fn write_regs2(device: &mut device::Device, address: u64, value: u32, mask: 
                 value & 0xFFC,
                 mask,
             );
+            #[cfg(cartello_native)]
+            {
+                device.native.signal.pipeline = Default::default();
+            }
             // writing SP_PC resets the pipeline, discarding any pending branch
             device.rsp.cpu.branch_state.state = device::cpu::State::Step;
         }
@@ -399,6 +470,8 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
         device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_HALT
     }
     if w & SP_SET_HALT != 0 && w & SP_CLR_HALT == 0 {
+        #[cfg(cartello_native)]
+        device.native.signal.stop();
         device::events::remove_event(device, device::events::EVENT_TYPE_SP);
         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT;
         device.rsp.run_after_dma = false;
@@ -499,11 +572,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
     }
 
     if device.rsp.regs[SP_STATUS_REG] & SP_STATUS_HALT == 0 && was_halted {
+        #[cfg(cartello_native)]
+        crate::native::edges::go(device);
         device.rsp.cpu.broken = false;
         do_task(device);
     }
 }
 
+#[cfg(cartello_native)]
+fn do_task(device: &mut device::Device) {
+    crate::native::signal::start(device);
+}
+
+#[cfg(not(cartello_native))]
 fn do_task(device: &mut device::Device) {
     // single-step mode: the burst ends after one instruction
     device.rsp.cpu.sync_point = device.rsp.regs[SP_STATUS_REG] & SP_STATUS_SSTEP != 0;
@@ -526,9 +607,22 @@ fn apply_pending_status(device: &mut device::Device) {
 }
 
 pub fn rsp_event(device: &mut device::Device) {
+    #[cfg(cartello_native)]
+    let scheduled = device.native.signal.active && crate::native::signal::tick(device);
     apply_pending_status(device);
+    #[cfg(cartello_native)]
+    if scheduled {
+        return;
+    }
     if device.rsp.cpu.broken {
         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT | SP_STATUS_BROKE;
+        #[cfg(cartello_native)]
+        crate::native::edges::sp(
+            device,
+            "BREAK",
+            (device.rsp.regs[SP_STATUS_REG] >> 7) & 7,
+            device.rsp.regs[SP_STATUS_REG] & SP_STATUS_INTR_BREAK != 0,
+        );
 
         if device.rsp.regs[SP_STATUS_REG] & SP_STATUS_INTR_BREAK != 0 {
             device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_SP)

@@ -79,6 +79,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARTELLO_PROFILE_BUILD");
     let out_path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let profile = std::env::var("CARTELLO_PROFILE_BUILD").as_deref() == Ok("1");
+    println!("cargo:rustc-check-cfg=cfg(cartello_profile)");
+    if profile {
+        println!("cargo:rustc-cfg=cartello_profile");
+    }
     let staged = &out_path;
     let allocator = rdp.parent().unwrap().join("vulkan/memory_allocator.cpp");
     {
@@ -192,8 +196,34 @@ fn main() {
             .expect("Failed to write the profile compilation database");
         assert!(status.success());
     }
-    volk_build.compile("volk");
-    rdp_build.compile("parallel-rdp");
+    println!("cargo:rustc-check-cfg=cfg(cartello_native)");
+    println!("cargo:rustc-check-cfg=cfg(cartello_probe)");
+    println!("cargo:rerun-if-env-changed=CARTELLO_NATIVE_BUILD");
+    if cfg!(feature = "native-lab") && std::env::var("CARTELLO_NATIVE_BUILD").as_deref() == Ok("1")
+    {
+        println!("cargo::rerun-if-changed=macOS/Native");
+        cc::Build::new()
+            .file("macOS/Native/execution.c")
+            .define("CARTELLO_MACHINE", None)
+            .compile("cartello_machine");
+        cc::Build::new()
+            .cpp(true)
+            .std("c++20")
+            .flag("-fobjc-arc")
+            .flag("-xobjective-c++")
+            .file("macOS/Native/probe.m")
+            .define("CARTELLO_SERVICE", None)
+            .define("CARTELLO_PLAYER_SERVICE", None)
+            .file("macOS/Native/Metal.mm")
+            .compile("cartello_metal");
+        println!("cargo:rustc-link-lib=framework=Metal");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=QuartzCore");
+    } else {
+        volk_build.compile("volk");
+        rdp_build.compile("parallel-rdp");
+    }
 
     #[cfg(feature = "achievements")]
     build_achievements(&out_path, opt_flag);
@@ -278,7 +308,6 @@ fn main() {
             .std("c17")
             .flag("-D_POSIX_C_SOURCE=200112L")
             .flag("-DSSE2NEON_SUPPRESS_WARNINGS")
-            .file("src/compat/aarch64.c")
             .file(out_path.join("simd_wrappers.c"))
             .include(".")
             .compile("simd");

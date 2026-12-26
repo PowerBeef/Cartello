@@ -11,7 +11,6 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / 'target/lab'
 NEMU = '4e5d72c7503639f60bd2d6268d6b09d7ee2f045b'
-RDP = '1cecd042b2619bc505c12bfdc713808386f2b54d'
 INSTRUMENTS = '7396354ddce802fe9ffe39e745fca02fc8a6f1e3'
 STABLE = '1.100.1'
 NIGHTLY = 'nightly-2026-07-16'
@@ -76,6 +75,28 @@ def suite(group):
         # default base tests write Compare between Count wrap and software IRQs.
         build_guest(path, env, 'base-cop0hazard', ['--features', 'cop0hazard'])
         build_isolated_hazards(path, env, flags)
+        build_timer_hazards(path, env, flags)
+
+
+def build_timer_hazards(path, env, flags):
+    # Register one additional test between the two groups. Never change a
+    # guest assertion, the timed instructions or the pinned checkout.
+    extra = (ROOT / 'macOS/Tests/timer_handoff.rs').read_bytes()
+    with tempfile.TemporaryDirectory(dir=LAB) as tmp:
+        work = Path(tmp)
+        command('git', 'checkout-index', '--all', f'--prefix={work}/', cwd=path)
+        tests = work / 'src/tests'
+        source = tests / 'exception_instructions/mod.rs'
+        source.write_bytes(source.read_bytes() + b'\n' + extra)
+        listing = tests / 'testlist.rs'
+        anchor = '        Box::new(super::cop0::CountHazards {}),'
+        text = listing.read_text()
+        if text.count(anchor) != 1:
+            raise ValueError('Unexpected Count registration')
+        listing.write_text(text.replace(anchor, anchor + '\n        Box::new(super::exception_instructions::TimerHandoff),'))
+        flags_env = env['CARGO_ENCODED_RUSTFLAGS'] + f'\x1f--remap-path-prefix={work}=/cartello/developer/tests/nemu64v3/timer'
+        build_guest(work, dict(env, CARGO_ENCODED_RUSTFLAGS=flags_env),
+                    'timer-cop0hazard', flags, probe_sha256=hashlib.sha256(extra).hexdigest())
 
 
 def build_isolated_hazards(path, env, flags):
@@ -101,17 +122,6 @@ def build_guest(path, env, group, flags, **metadata):
     (LAB / f'{group}.z64').write_bytes(data)
     (LAB / f'{group}.json').write_text(json.dumps(dict(group=group, revision=NEMU,
         sha256=hashlib.sha256(data).hexdigest(), **metadata)) + '\n')
-
-
-def conformance():
-    path = checkout('rdp', 'Themaister/parallel-rdp', RDP)
-    for parent in [path, path / 'Granite']:
-        command('git', 'submodule', 'update', '--init', '--depth=1', '--jobs=3', cwd=parent)
-    command('cmake', '-G', 'Ninja', '-B', 'out', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
-            '-DGRANITE_VULKAN_FOSSILIZE=OFF', '-DGRANITE_RENDERER=OFF', '-DGRANITE_AUDIO=OFF',
-            '-DGRANITE_TOOLS=OFF', '-DCMAKE_BUILD_TYPE=Release', cwd=path)
-    command('cmake', '--build', 'out', '-j4', '--target', 'rdp-conformance', 'vi-conformance',
-            'rdp-validate-dump', cwd=path)
 
 
 def codspeed():
@@ -149,7 +159,7 @@ def agents():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tools', nargs='+', choices=['conformance', 'agents', 'rust-tools', 'codspeed', *GROUPS])
+    parser.add_argument('tools', nargs='+', choices=['ares', 'agents', 'rust-tools', 'codspeed', *GROUPS])
     LAB.mkdir(parents=True, exist_ok=True)
     for tool in parser.parse_args().tools:
         if tool == 'agents':
@@ -158,7 +168,7 @@ if __name__ == '__main__':
             codspeed()
         elif tool == 'rust-tools':
             rust_tools()
-        elif tool == 'conformance':
-            conformance()
+        elif tool == 'ares':
+            command('python3', '-B', ROOT / 'macOS/Tests/ares_reference.py')
         else:
             suite(tool)

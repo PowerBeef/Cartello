@@ -66,9 +66,6 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, _mask: 
         _ => {} // MI_VERSION and MI_INTR are read-only
     }
 
-    if device.mi.regs[MI_INTR_REG] & device.mi.regs[MI_INTR_MASK_REG] == 0 {
-        device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] &= !device::cop0::COP0_CAUSE_IP2;
-    }
     device::exceptions::check_pending_interrupts(device)
 }
 
@@ -143,17 +140,53 @@ fn update_intr_mask(device: &mut device::Device, w: u32) {
 
 pub fn clear_rcp_interrupt(device: &mut device::Device, interrupt: u32) {
     device.mi.regs[MI_INTR_REG] &= !interrupt;
+    #[cfg(cartello_native)]
+    crate::native::edges::event(device, 127, "ACK", interrupt, 0, 0);
 
-    if device.mi.regs[MI_INTR_REG] & device.mi.regs[MI_INTR_MASK_REG] == 0 {
-        device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG] &= !device::cop0::COP0_CAUSE_IP2;
+    refresh_line(device);
+}
+
+pub(super) fn refresh_line(device: &mut device::Device) {
+    let cause = &mut device.cpu.cop0.regs[device::cop0::COP0_CAUSE_REG];
+    if device.mi.regs[MI_INTR_REG] & device.mi.regs[MI_INTR_MASK_REG] != 0 {
+        *cause |= device::cop0::COP0_CAUSE_IP2;
+    } else {
+        *cause &= !device::cop0::COP0_CAUSE_IP2;
     }
 }
 
 pub fn set_rcp_interrupt(device: &mut device::Device, interrupt: u32) {
     device.mi.regs[MI_INTR_REG] |= interrupt;
+    #[cfg(cartello_native)]
+    crate::native::edges::event(device, 127, "IRQ", interrupt, 0, 0);
     device::exceptions::check_pending_interrupts(device)
 }
 
 pub fn init(device: &mut device::Device) {
     device.mi.regs[MI_VERSION_REG] = 0x02020102
+}
+
+#[test]
+fn pending_rcp_line_is_visible_when_exception_delivery_is_masked() {
+    use device::cop0::*;
+    let mut d = device::Device::new(false);
+    for status in [
+        0,
+        COP0_STATUS_IE | COP0_STATUS_EXL,
+        COP0_STATUS_IE | COP0_STATUS_ERL,
+    ] {
+        d.cpu.cop0.regs[COP0_STATUS_REG] = status | COP0_CAUSE_IP2;
+        let pending = |d: &device::Device| d.cpu.cop0.regs[COP0_CAUSE_REG] & COP0_CAUSE_IP2 != 0;
+        write_regs(&mut d, 12, MI_CLR_SP | MI_CLR_DP, u32::MAX);
+        set_rcp_interrupt(&mut d, MI_INTR_SP);
+        assert!(!pending(&d));
+        write_regs(&mut d, 12, MI_SET_SP | MI_SET_DP, u32::MAX);
+        assert!(pending(&d));
+        set_rcp_interrupt(&mut d, MI_INTR_DP);
+        clear_rcp_interrupt(&mut d, MI_INTR_SP);
+        assert!(pending(&d));
+        write_regs(&mut d, 0, MI_CLR_DP_INTR, u32::MAX);
+        assert!(!pending(&d));
+        assert!(device::events::get_event(&d, device::events::EVENT_TYPE_INT).is_none());
+    }
 }
