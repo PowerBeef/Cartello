@@ -7,12 +7,18 @@ from zipfile import ZipFile
 
 from graphics import run
 from qualification import MUTATION, check, initialize
+import save_exchange
 
 PUBLIC = Path(__file__).resolve().parents[2] / 'target/Cartello.app'
 FIXTURES = Path(__file__).with_name('Fixtures')
 DIGESTS = {
     4: '39662491be5a69e959f64a66fce2de5197f2183c9011b4e5b938bd925af667bb',
     8: '83e0d5d8f0fc3a6339f67ccc45bbc91aaf91e50e5dee25b0c5edc34b3ad82cac',
+}
+# Written by the signed 1.0 app while the guest ran from mapped memory.
+RELEASED = {
+    4: '68eb74509ffc7bec2eacb6f2fec02d6fd2ceb51cd28b7e21272d52f7a9019356',
+    8: 'd14b123d9514c689bf6d694125e33586041494ab9cdc7e03147159ff7e99b6ec',
 }
 SLOT = 'CARTELLO VIDEO TEST-72EC5616E81966AAF7453C459531780A9F03C5E5A9A5D2794F9F602E8F660A10.state0'
 
@@ -55,8 +61,19 @@ def verify(current, mb):
     print(f'v1 {mb} MiB synthetic restore, save and continuation passed')
 
 
+def verify_released(current, mb):
+    path = FIXTURES / f'released-1.0-mapped-{mb}.zip'
+    payload = path.read_bytes()
+    check(hashlib.sha256(payload).hexdigest() == RELEASED[mb], 'Modified state fixture')
+    with TemporaryDirectory() as directory:
+        actual = save_exchange.play(current, Path(directory), mb, payload)
+        save_exchange.verify(save_exchange.read(path), actual, 0x5a5a0000 + mb)
+    print(f'Cartello 1.0 {mb} MiB mapped-memory state restored, continued and saved')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     for size in DIGESTS:
         verify(PUBLIC, size)
+        verify_released(PUBLIC, size)

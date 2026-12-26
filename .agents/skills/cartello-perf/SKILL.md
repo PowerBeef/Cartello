@@ -8,11 +8,13 @@ Read section 4 of macOS/Development.md. Use generated programs only. Never launc
 ## Measure
 
 1. Build with `./macOS/build.sh profile`.
-2. Run `python3 -B macOS/Tests/compare_runs.py --workload cpu --fast --repeat 5 --fields 600` for throughput. Drop `--fast` for pacing. Repeat both with `--workload fill16`, which also covers a guest idle loop.
-3. Read a result with `python3 -B macOS/Tools/agents.py compare_runs measure-ID`. `list_runs` shows the IDs.
-4. For interpreter-only work, run `./macOS/build.sh benchmark-cpu` on both revisions. Compare rows only when instructions, clocks and state hashes agree.
+2. If `target/reference/v1.0.0` is missing, run `python3 -B macOS/Tools/setup.py reference` once. It builds the profile player from the `v1.0.0` tag.
+3. Run `python3 -B macOS/Tests/compare_builds.py --fast` to compare with 1.0 on the idle, CPU, readback and audio programs. Drop `--fast` to compare host CPU time at normal speed. Let nothing else run meanwhile. To check your own change, pass a profile app built before it as `--reference`.
+4. Read the verdict and the `check` list. A verdict needs five pairs that agree, a median change of 3% and no overlap between the sides. If the pairs disagree or the list says `noisy`, repeat with `--fields 2400` and measure the noise with 1.0 on both sides.
+5. Read a saved result with `python3 -B macOS/Tools/agents.py compare_runs pair-ID`. `list_runs` shows the IDs.
+6. For interpreter-only work, run `./macOS/build.sh benchmark-cpu` on both revisions. Compare rows only when instructions, clocks and state hashes agree.
 
-`compare_runs.py` measures one build. It cannot prove a speedup by itself. A before and after claim needs both builds run alternately on the same Mac, power state, display and settings, with the spread of each side reported. The runner that alternates 1.0 and a candidate is phase 2 work. Until it exists, say that the 1.0 comparison was not made. `git show v1.0.0:macOS/Tests/compare_runs.py` holds the earlier paired runner. `benchmark-cpu` does not exist in 1.0.
+`compare_runs.py` measures one build. It cannot prove a speedup by itself. A before and after claim needs both builds run alternately on the same Mac, power state, display and settings, with the spread of each side reported. `compare_builds.py` does this. `benchmark-cpu` does not exist in 1.0.
 
 Version 1.0 is a baseline for speed and saves only. It is never evidence of correct emulation.
 

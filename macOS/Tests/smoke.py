@@ -69,10 +69,17 @@ def video_test(fill=False, clipped32=False, pal=False, interlace=False, *, befor
     return rom
 
 
+def cached(code):
+    """Boot code that uploads a program to uncached RAM and enters its cached alias at 0x80010000."""
+    boot = [0x3c18a001]
+    for i, word in enumerate(code):
+        boot += [0x3c190000 | word >> 16, 0x37390000 | (word & 0xffff), 0xaf190000 | i * 4]
+    return boot + [0x0000000f, 0x3c188001, 0x03000008, 0]  # sync, jr t8, nop
+
+
 def cpu_video_test():
     """Run a cached VR4300 pixel loop in RDRAM and publish complete frames to VI."""
-    # The ramp provides valid scanout during startup. Upload a separate
-    # program to uncached RAM and jump to its cached alias at 0x80010000.
+    # The ramp provides valid scanout during startup.
     code = [
         0x3c082400, 0x40886000, 0, 0, 0,  # Status.CU1, FR
         0x44c0f800,                       # clear FCSR
@@ -102,11 +109,32 @@ def cpu_video_test():
     code += [0x15090000 | ((loop - len(code) - 1) & 0xffff), 0x02155024]  # bne, mask origin
     code += [0xae6a0004]                   # VI_ORIGIN
     code += [0x10000000 | ((frame - len(code) - 1) & 0xffff), 0x02118026]  # branch, swap buffers
-    boot = [0x3c18a001]
-    for i, word in enumerate(code):
-        boot += [0x3c190000 | word >> 16, 0x37390000 | (word & 0xffff), 0xaf190000 | i * 4]
-    boot += [0x0000000f, 0x3c188001, 0x03000008, 0]  # sync, jr t8, nop
-    return video_test(after_vi=boot)
+    return video_test(after_vi=cached(code))
+
+
+MAPPED = (0x43415254, 0x4d415050)  # marks the data page of mapped_test in a saved device
+
+
+def mapped_test():
+    """Run from a mapped page and copy a word between two mappings of one data page, forever.
+
+    The data page holds the two MAPPED words, a source word, its copy and a round counter. Only working
+    address translation can move the source to the copy.
+    """
+    def write(index, mask, high, low):
+        return [mask, 0x408b2800, high, 0x5000 | 0x40800000 | (high >> 16 & 31) << 16, 0x3409c017, 0x40891000,
+                low, 0x408a1800, 0x240b0000 | index, 0x408b0000, 0, 0, 0x42000002, 0, 0]
+
+    code = [0x3c082400, 0x40886000, 0, 0]                    # leave the boot exception level
+    code += write(3, 0x340b0000, 0x3c080040, 0x340a041f)     # 4 KiB, 0x400000 data, 0x401000 this code
+    code += write(5, 0x340b6000, 0x3c0c0080, 0x340a0001)     # 16 KiB, 0x800000 data again
+    code += [0x3c0da030]
+    for offset, value in ((0, MAPPED[0]), (4, MAPPED[1]), (8, 0x11111111)):
+        code += [0x3c0f0000 | value >> 16, 0x35ef0000 | (value & 0xffff), 0xadaf0000 | offset]
+    code += [0xada0000c, 0xada00010]                         # clear the copy and counter
+    code += [0x3c0e0040, 0x35ce1000 + 4 * (len(code) + 4), 0x01c00008, 0]  # continue at the mapped address
+    code += [0x8d8f0008, 0x8d180010, 0x27180001, 0xad0f000c, 0xad180010, 0x1000fffa, 0]
+    return video_test(fill=True, after_vi=cached(code))
 
 
 def verify_framebuffer(root, fill=False):

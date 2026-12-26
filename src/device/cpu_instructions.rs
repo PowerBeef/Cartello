@@ -48,12 +48,51 @@ fn bits_above_mask<T: Into<u64>>(x: T) -> u64 {
     !bits_below_mask(x)
 }
 
-// Even a self-branch goes through fetch and retirement. Its delay slot
-// can be a cached instruction different from RAM, or fault on a new page.
+// A branch to itself with an empty delay slot waits for the next event. One
+// round adds two cycles and retires two instructions, nothing else. Advance
+// by whole rounds that end before the event, then let the loop run normally.
+// Both words must already be cached. The slot can differ from RAM, or fault
+// on a new page. A linking branch that tests r31 replaces its own condition,
+// so its next round can leave the loop.
+#[cold]
+fn skip_idle_rounds(device: &mut device::Device) {
+    use device::memory::resident_instruction;
+    let pc = device.cpu.pc;
+    let slot = pc.wrapping_add(4);
+    if device::cpu::in_delay_slot(device)
+        || pc >> 12 != slot >> 12
+        || device.cpu.next_event_count == u64::MAX
+    {
+        return;
+    }
+    let cached = |pc| {
+        let address = resident_instruction(device, pc)?;
+        let line = &device.memory.icache[device::cache::icache_line(pc)];
+        Some(line.words[((address >> 2) & 7) as usize])
+    };
+    let tests_own_link = |word| word & 0xfff0_0000 == 0x07f0_0000;
+    if cached(slot) != Some(0) || cached(pc).is_none_or(tests_own_link) {
+        return;
+    }
+    let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+    let cycles = device.cpu.next_event_count.saturating_sub(now) & !1;
+    device::cop0::add_cycles(device, cycles);
+    device::cop0::retire_many(&mut device.cpu.cop0, cycles);
+    device.cpu.fetch.issued = device.cpu.fetch.issued.wrapping_add(cycles);
+}
+
+#[inline]
+fn check_idle_loop(device: &mut device::Device, target: u64) {
+    if cfg!(not(cartello_native)) && target == device.cpu.pc {
+        skip_idle_rounds(device);
+    }
+}
+
 pub fn branch(device: &mut device::Device, opcode: u32, taken: bool, likely: bool) {
     use device::cpu::State;
     if taken {
         let target = device::cpu::next_pc(device).wrapping_add(se16(imm(opcode) as i16) << 2);
+        check_idle_loop(device, target);
         device.cpu.branch_state.pc = target;
         device.cpu.branch_state.state = State::Take;
     } else {
@@ -68,6 +107,7 @@ pub fn branch(device: &mut device::Device, opcode: u32, taken: bool, likely: boo
 pub fn j(device: &mut device::Device, opcode: u32) {
     let target =
         device::cpu::next_pc(device) & 0xFFFF_FFFF_F000_0000 | ((opcode & 0x3FFFFFF) << 2) as u64;
+    check_idle_loop(device, target);
     device.cpu.branch_state.state = device::cpu::State::Take;
     device.cpu.branch_state.pc = target
 }

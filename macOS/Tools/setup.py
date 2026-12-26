@@ -157,9 +157,34 @@ def agents():
             'mcp==2.2.0', 'duckdb==1.4.4', 'pyyaml==6.0.2')
 
 
+def reference():
+    """Build the profile player of the released 1.0 from its tag, for speed comparisons only."""
+    path = ROOT / 'target/reference/v1.0.0'
+    if not path.exists():
+        command('git', 'worktree', 'add', '--detach', path, 'v1.0.0', cwd=ROOT)
+    git = ['git', '-C', path]
+    if (subprocess.check_output([*git, 'rev-parse', 'HEAD']) != subprocess.check_output(
+            [*git, 'rev-parse', 'v1.0.0^{commit}'])):
+        raise SystemExit(f'Unexpected revision in {path}')
+    command(*git, 'diff', '--exit-code', '--quiet', 'HEAD', '--ignore-submodules', '--')
+    # Reuse the pinned submodules and runtime of this checkout instead of downloading them again.
+    for module in ('retroachievements/rcheevos', 'src/compat/sse2neon'):
+        pin = subprocess.check_output([*git, 'rev-parse', f'HEAD:{module}'], text=True).strip()
+        archive = subprocess.run(['git', '-C', ROOT / module, 'archive', pin], check=True, capture_output=True).stdout
+        subprocess.run(['tar', '-x', '-C', path / module], input=archive, check=True)
+    lock = Path('macOS/Dependencies/Vulkan.lock.json')
+    if (ROOT / lock).read_bytes() != (path / lock).read_bytes():
+        raise SystemExit('The graphics runtime differs from 1.0. Compare with matching drivers.')
+    command('ditto', ROOT / 'target/vulkan/runtime', path / 'target/vulkan/runtime')
+    env = dict(os.environ)
+    for library in (ROOT / 'target/molten-vk').glob('*/lib/libMoltenVK.dylib'):
+        env.setdefault('MOLTENVK_LIB', str(library))
+    command('./macOS/build.sh', 'profile', cwd=path, env=env)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tools', nargs='+', choices=['ares', 'agents', 'rust-tools', 'codspeed', *GROUPS])
+    parser.add_argument('tools', nargs='+', choices=['ares', 'agents', 'rust-tools', 'codspeed', 'reference', *GROUPS])
     LAB.mkdir(parents=True, exist_ok=True)
     for tool in parser.parse_args().tools:
         if tool == 'agents':
@@ -168,6 +193,8 @@ if __name__ == '__main__':
             codspeed()
         elif tool == 'rust-tools':
             rust_tools()
+        elif tool == 'reference':
+            reference()
         elif tool == 'ares':
             command('python3', '-B', ROOT / 'macOS/Tests/ares_reference.py')
         else:

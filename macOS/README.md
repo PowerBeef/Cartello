@@ -331,7 +331,7 @@ python3 -B macOS/Tests/smoke.py --app target/internal/Cartello.app --internal
 python3 -B macOS/Tests/qualification.py
 ```
 
-Use the [immutable synthetic fixtures](Tests/Fixtures/README.md) for 4 MiB and 8 MiB state checks. Each file is restored and saved twice with the current public player in disposable storage.
+Use the [immutable synthetic fixtures](Tests/Fixtures/README.md) for 4 MiB and 8 MiB state checks. The current public player restores and saves each file in disposable storage. Two of them come from the signed Cartello 1.0 app. [Save exchange](Tests/save_exchange.py) also loads new states from the current player in 1.0.
 
 ```sh
 python3 -B macOS/Tests/save_compatibility.py

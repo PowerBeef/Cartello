@@ -1,4 +1,4 @@
-"""Read-only result readers. Only the two local synthetic runners produce accepted IDs.
+"""Read-only result readers. Only the local synthetic runners produce accepted IDs.
 
 Run a reader directly, for example `agents.py list_runs` or `agents.py compare_runs measure-abcd1234`.
 The results, instruments and serena arguments start the optional MCP servers instead.
@@ -37,7 +37,7 @@ def list_runs() -> list[str]:
         for path in (LAB / area).glob('*/' + name):
             run_id = path.parent.name
             if ID.fullmatch(run_id) and path.resolve() == path:
-                if area == 'results' and not run_id.startswith('measure-'):
+                if area == 'results' and not run_id.startswith(('measure-', 'pair-')):
                     continue
                 if area == 'behavior':
                     try:
@@ -89,13 +89,16 @@ def first_divergence(run_id: str) -> dict:
 
 
 def compare_runs(run_id: str) -> dict:
-    """Recompute descriptive statistics of one candidate. No paired executables."""
-    from compare_runs import summarize_current
-    if not run_id.startswith('measure-'):
-        raise ValueError('Expected a candidate measurement')
+    """Recompute one candidate measurement or one comparison with Cartello 1.0 from its rows."""
+    if run_id.startswith('pair-'):
+        from compare_builds import summarize_pairs as summarize
+    elif run_id.startswith('measure-'):
+        from compare_runs import summarize_current as summarize
+    else:
+        raise ValueError('Expected a measurement')
     rows = [json.loads(row) for row in read('results', run_id, 'rows.jsonl').splitlines()]
     plan = json.loads(read('results', run_id, 'manifest.json'))
-    report = summarize_current(rows, plan)
+    report = summarize(rows, plan)
     if json.loads(read('results', run_id, 'summary.json')) != report:
         raise ValueError('Summary does not match rows')
     return report

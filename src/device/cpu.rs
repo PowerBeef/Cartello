@@ -454,6 +454,181 @@ mod tests {
         assert_eq!(d.cpu.cop0.regs[COP0_CAUSE_REG], COP0_CAUSE_IP7);
     }
 
+    // An OR into r0 behaves like a NOP but never matches the idle loop, so
+    // the second machine runs every round.
+    #[cfg(not(cartello_native))]
+    #[test]
+    fn idle_rounds_match_a_loop_that_runs_every_instruction() {
+        use device::events::{EVENT_TYPE_INT, create_event};
+        const DIRECT: u64 = 0xffff_ffff_8000_0000;
+        const IP0: u64 = 1 << 8;
+        let machine = |start: u64, branch: u32, slot: u32, wait: u64, wired: u64, irq: bool| {
+            let mut d = device::Device::new(false);
+            super::init(&mut d);
+            device::memory::init(&mut d);
+            device::cache::init(&mut d);
+            device::rdram::init(&mut d).unwrap();
+            if start < DIRECT {
+                d.cpu.cop0.regs[COP0_ENTRYHI_REG] = start & !0x1fff;
+                d.cpu.cop0.regs[COP0_ENTRYLO0_REG] = (3 << 3) | 7;
+                d.cpu.cop0.regs[COP0_ENTRYLO1_REG] = (3 << 3) | 7;
+                device::tlb::write(&mut d, 4);
+            }
+            let page = start & 0x1fff;
+            device::rdram::write_mem(&mut d, page, 0x8c02_0000, !0); // lw r2,0(r0) stalls the branch
+            device::rdram::write_mem(&mut d, page + 4, branch, !0);
+            device::rdram::write_mem(&mut d, page + 8, 0x0000_0025, !0);
+            d.memory.icache[0x180 / 32].valid = true;
+            d.memory.icache[0x180 / 32].words = [0x2421_0001; 8]; // addiu r1,r1,1
+            device::cache::decode_line(&mut d, 0x180 / 32);
+            let regs = &mut d.cpu.cop0.regs;
+            regs[COP0_STATUS_REG] = if irq { COP0_STATUS_IE | IP0 } else { 0 };
+            regs[COP0_CAUSE_REG] = IP0;
+            regs[6] = wired;
+            d.cpu.pc = start;
+            // Enter with a real load, then schedule from a warm loop.
+            d.cpu.instrs[35] = |d, opcode| d.cpu.gpr[(opcode >> 16) as usize & 31] = 0;
+            for _ in 0..4 {
+                step(&mut d);
+            }
+            let line = device::cache::icache_line(start + 8);
+            let word = ((start as usize + 8) >> 2) & 7;
+            d.memory.icache[line].words[word] = slot;
+            device::cache::decode_word(&mut d, line, word);
+            create_event(&mut d, EVENT_TYPE_INT, wait);
+            d.cpu.cop0.wired_delay = (wired % 3) as _;
+            d
+        };
+        let state = |d: &device::Device| {
+            let branch = &d.cpu.branch_state;
+            (
+                (d.cpu.pc, d.cpu.pc_phys, d.cpu.gpr, d.cpu.cop0.regs),
+                (branch.origin, branch.pc, branch.state.clone() as u8),
+                (
+                    d.cpu.cop0.wired_delay,
+                    d.cpu.fetch.issued,
+                    d.cpu.next_event_count,
+                ),
+            )
+        };
+        for start in [DIRECT + 0x1000, DIRECT + 0x1018, 0x0040_0000] {
+            let jump = |op: u32| (op << 26) | ((start as u32 + 4) & 0x0fff_ffff) >> 2;
+            for branch in [
+                0x1000_ffff,
+                0x5000_ffff,
+                0x0411_ffff,
+                0x0401_ffff,
+                jump(2),
+                jump(3),
+            ] {
+                for wait in [0, 1, 2, 3, 4, 7, 100, 101, 5000, 5001] {
+                    for wired in [0, 5, 31, 40] {
+                        for irq in [false, true] {
+                            let mut fast = machine(start, branch, 0, wait, wired, irq);
+                            let mut slow = machine(start, branch, 0x0000_0025, wait, wired, irq);
+                            let name = format!("{start:x} {branch:x} {wait} {wired} {irq}");
+                            assert_eq!(state(&fast), state(&slow), "{name}");
+                            let deadline = fast.cpu.next_event_count;
+                            // Stop at the event. The idle loop would go on to the timer.
+                            let mut steps = 0;
+                            while fast.cpu.cop0.regs[COP0_COUNT_REG] <= deadline {
+                                step(&mut fast);
+                                steps += 1;
+                            }
+                            assert!(steps <= 6, "{name} took {steps}");
+                            while slow.cpu.cop0.regs[COP0_COUNT_REG]
+                                < fast.cpu.cop0.regs[COP0_COUNT_REG]
+                            {
+                                step(&mut slow);
+                            }
+                            assert_eq!(state(&fast), state(&slow), "{name}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // These start with an empty cache, or only look like an idle loop.
+    #[cfg(not(cartello_native))]
+    #[test]
+    fn cold_loops_and_lookalikes_keep_exact_timing() {
+        use device::events::{EVENT_TYPE_INT, create_event};
+        const DIRECT: u64 = 0xffff_ffff_8000_1000;
+        const SLOT: u32 = !0;
+        let machine = |start: u64, link: u64, code: &[u32], slot: u32, wait: u64| {
+            let mut d = device::Device::new(false);
+            super::init(&mut d);
+            device::memory::init(&mut d);
+            device::cache::init(&mut d);
+            device::rdram::init(&mut d).unwrap();
+            d.cpu.cop0.regs[COP0_STATUS_REG] = 0;
+            d.cpu.gpr[31] = link;
+            for (i, &word) in code.iter().enumerate() {
+                let word = if word == SLOT { slot } else { word };
+                device::rdram::write_mem(&mut d, (start & 0x1fff_ffff) + 4 * i as u64, word, !0);
+            }
+            d.cpu.pc = start;
+            create_event(&mut d, EVENT_TYPE_INT, wait);
+            d
+        };
+        let jump = |pc: u64| (2 << 26) | (pc as u32 & 0x0fff_ffff) >> 2;
+        let cases: [(&str, u64, u64, Vec<u32>); 7] = [
+            (
+                "stalled entry",
+                DIRECT,
+                0,
+                vec![0x8c02_0000, 0x1040_ffff, SLOT],
+            ),
+            (
+                "slot on a cold line",
+                DIRECT + 0x18,
+                0,
+                vec![0x8c02_0000, 0x1000_ffff, SLOT],
+            ),
+            (
+                "uncached",
+                0xffff_ffff_a000_1000,
+                0,
+                vec![0x1000_ffff, SLOT],
+            ),
+            ("bgezal r31", DIRECT, 0, vec![0x07f1_ffff, SLOT]),
+            ("bltzal r31", DIRECT, 1 << 63, vec![0x07f0_ffff, SLOT, 0, 0]),
+            ("bgezall r31", DIRECT, 0, vec![0x07f3_ffff, SLOT]),
+            // The inner branch returns to itself relative to the outer target.
+            (
+                "delay slot",
+                DIRECT,
+                0,
+                vec![jump(DIRECT + 16), 0x1000_fffd, SLOT, 0, SLOT],
+            ),
+        ];
+        for (name, start, link, code) in &cases {
+            for wait in [1, 40, 41, 90, 700, 701] {
+                let mut fast = machine(*start, *link, code, 0, wait);
+                let mut slow = machine(*start, *link, code, 0x0000_0025, wait);
+                for d in [&mut fast, &mut slow] {
+                    d.cpu.instrs[35] = |d, opcode| d.cpu.gpr[(opcode >> 16) as usize & 31] = 0;
+                }
+                let deadline = fast.cpu.next_event_count;
+                while fast.cpu.cop0.regs[COP0_COUNT_REG] <= deadline {
+                    step(&mut fast);
+                }
+                while slow.cpu.cop0.regs[COP0_COUNT_REG] < fast.cpu.cop0.regs[COP0_COUNT_REG] {
+                    step(&mut slow);
+                }
+                let state = |d: &device::Device| {
+                    let branch = &d.cpu.branch_state;
+                    (
+                        (d.cpu.pc, d.cpu.gpr, d.cpu.cop0.regs, d.cpu.fetch.issued),
+                        (branch.origin, branch.pc, branch.state.clone() as u8),
+                    )
+                };
+                assert_eq!(state(&fast), state(&slow), "{name} {wait}");
+            }
+        }
+    }
+
     #[test]
     fn self_branch_at_page_end_can_fault_on_the_delay_slot() {
         let mut d = device::Device::new(false);

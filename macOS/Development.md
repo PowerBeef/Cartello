@@ -232,7 +232,20 @@ The worker is a development executable with an ad hoc JIT signature and a privat
 
 ## 4. Evaluate one candidate
 
-Use [compare_runs.py](Tests/compare_runs.py) for absolute measurements of this checkout only. The initial graphics check runs separately from timing. The runner writes a manifest, raw observations and summary below `target/lab/results/measure-*`. Keep power, display and thermal conditions stable and record their values alongside any result. Repetitions describe variability of the current build. They cannot support a speedup claim on their own. A before and after claim needs alternating runs of both builds. Cartello 1.0 is the baseline for speed and saves, never for correct behavior. See the [hardware matrix](../docs/n64/apple-silicon-core-plan.md#candidate-only-performance-targets) for qualification.
+Use [compare_runs.py](Tests/compare_runs.py) for absolute measurements of this checkout only. The initial graphics check runs separately from timing. The runner writes a manifest, raw observations and summary below `target/lab/results/measure-*`. Keep power, display and thermal conditions stable and record their values alongside any result. Repetitions describe variability of the current build. They cannot support a speedup claim on their own. A before and after claim needs alternating runs of both builds, described below. Cartello 1.0 is the baseline for speed and saves, never for correct behavior. See the [hardware matrix](../docs/n64/apple-silicon-core-plan.md#candidate-only-performance-targets) for qualification.
+
+### Compare with Cartello 1.0
+
+```bash
+python3 -B macOS/Tools/setup.py reference
+python3 -B macOS/Tests/compare_builds.py --fast
+```
+
+The first command builds the profile player from the `v1.0.0` tag in `target/reference`. It is needed once. The [comparison](Tests/compare_builds.py) alternates that build and this checkout on four generated programs: an idle loop, CPU work, framebuffer reads and audio polling. Uncapped runs compare fields per second. Without `--fast`, both builds run at display speed and the comparison uses host CPU time per field. Results go to `target/lab/results/pair-*`.
+
+A verdict needs at least five pairs that all agree, a median change of 3% and no overlap between the two sides. Anything else reads as no clear difference, which is not proof of equal speed. The `check` list names other figures that rose, including a CPU cost that throughput hides. `noisy` means that the pairs agreed but the sides overlapped. The idle program at display speed is the noisiest, because the CPU changes clock speed under light load. These programs do not predict the speed of a game.
+
+[Save exchange](Tests/save_exchange.py) loads states from 1.0 in the candidate and states from the candidate in 1.0, at 4 and 8 MiB, while the guest runs from mapped memory. Add `--released /Applications/Cartello.app` to use the signed 1.0 app. The test works on a temporary copy.
 
 ### VR4300 interpreter and player tests
 

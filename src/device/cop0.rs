@@ -203,6 +203,31 @@ fn wired_resets_random_after_one_more_instruction() {
 }
 
 #[test]
+fn bulk_retirement_matches_single_steps() {
+    let mut d = device::Device::new(false);
+    init(&mut d);
+    for wired in 0..64 {
+        for random in [0, 1, 31, 32, 63] {
+            for delay in 0..3 {
+                for count in [0, 1, 2, 255, 256, 257, 300, 1000, 1601] {
+                    let regs = &mut d.cpu.cop0.regs;
+                    regs[COP0_WIRED_REG] = wired;
+                    regs[COP0_RANDOM_REG] = random;
+                    d.cpu.cop0.wired_delay = delay;
+                    let mut single = d.cpu.cop0.clone();
+                    for _ in 0..count {
+                        retire(&mut single);
+                    }
+                    retire_many(&mut d.cpu.cop0, count);
+                    assert_eq!(d.cpu.cop0.regs, single.regs);
+                    assert_eq!(d.cpu.cop0.wired_delay, single.wired_delay);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn software_irq_rechecks_mask_and_preserves_pending_timer() {
     for cancel in [false, true] {
         let mut d = device::Device::new(false);
@@ -525,6 +550,30 @@ pub fn retire(cop0: &mut Cop0) {
         if cop0.wired_delay == 0 {
             cop0.regs[COP0_RANDOM_REG] = 31;
         }
+    }
+}
+
+// Same result as calling retire repeatedly. Random soon repeats every 64
+// steps or fewer, so only the remainder of the last period needs to run.
+pub fn retire_many(cop0: &mut Cop0, mut count: u64) {
+    const SETTLED: u64 = 256;
+    if count > SETTLED {
+        for _ in 0..SETTLED {
+            retire(cop0);
+        }
+        count -= SETTLED;
+        let start = cop0.regs[COP0_RANDOM_REG];
+        let mut period = 1;
+        retire(cop0);
+        while cop0.regs[COP0_RANDOM_REG] != start {
+            retire(cop0);
+            period += 1;
+        }
+        // Random is back at its start, so the measuring lap changed nothing.
+        count %= period;
+    }
+    for _ in 0..count {
+        retire(cop0);
     }
 }
 

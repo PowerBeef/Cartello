@@ -199,9 +199,8 @@ fn reverse_lanes(status: u64, width: u64) -> u64 {
     }
 }
 
-// A chain may enter a different virtual page only through a warm fetch
+// Finds an instruction that the next fetch would hit through a warm
 // translation. Never walk the TLB, fill a line or consume prefetch state.
-#[cfg(any(test, cartello_native))]
 #[inline]
 pub(super) fn resident_instruction(d: &device::Device, pc: u64) -> Option<u64> {
     let status = d.cpu.cop0.regs[device::cop0::COP0_STATUS_REG];
