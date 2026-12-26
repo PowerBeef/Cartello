@@ -1,6 +1,6 @@
 """Run Cartello checks by tier. Independent lanes run in parallel, steps in a lane run in order.
 
-auto      choose lanes from the files changed since main (default)
+auto      choose lanes from the files not yet pushed to main (default)
 fast      formatting, Swift lint, Python tests and whitespace
 core      fast, both Clippy configurations, public dependencies, unit tests and vector lanes
 app       fast, Swift types and unit tests
@@ -30,9 +30,11 @@ def shared(name):
             f'import local_checks; local_checks.{name}()']
 
 
+# Work is committed on main, so compare with the pushed main. A checkout without a remote has only the local one.
+BASE = 'git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main'
 # A scratch index makes untracked files visible to git without staging them.
-WHITESPACE = '''index=$(mktemp) && trap 'rm -f "$index"' EXIT && cp "$(git rev-parse --git-path index)" "$index" &&
-export GIT_INDEX_FILE="$index" && git add --intent-to-add . && git diff --check "$(git merge-base HEAD main)"'''
+WHITESPACE = f'''index=$(mktemp) && trap 'rm -f "$index"' EXIT && cp "$(git rev-parse --git-path index)" "$index" &&
+export GIT_INDEX_FILE="$index" && git add --intent-to-add . && git diff --check "$({BASE})"'''
 
 FAST = {
     'rustfmt': [['cargo', 'fmt', '--all', '--', '--check']],
@@ -75,10 +77,10 @@ FOLLOW_UP = {
 
 
 def changed():
-    """Tracked and untracked paths that differ from the merge base with main."""
+    """Tracked and untracked paths that differ from the pushed main."""
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT, text=True)
-    base = git('merge-base', 'HEAD', 'main').strip()
+    base = subprocess.check_output(['sh', '-c', BASE], cwd=ROOT, text=True).strip()
     names = git('diff', '--name-only', '--no-renames', '-z', base) + git('ls-files', '-z', '--others', '--exclude-standard')
     return sorted(set(filter(None, names.split('\0'))))
 

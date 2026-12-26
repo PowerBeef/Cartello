@@ -11,4 +11,4 @@ The native worker is frozen. `cartello_native`, `macOS/Native`, `src/native_lab.
 4. Leave the reserved cases unopened. The guard blocks them. Only the user can release them, by editing the private list the guard reads.
 5. Run synthetic checks with `python3 -B macOS/Tests/native_checks.py` and `python3 -B macOS/Tests/native_metal.py`. Treat runs with capture, validation or concurrent workers as correctness evidence, never as timing. `native_metal.py` takes no options and starts GPU work at once, even with `--help`.
 
-Separate completed, interrupted, blocked and unstarted cases. Keep logs. Never add worker code, entitlements or drivers to the public app. When the worker reveals a bug in the shipping player, fix that in its own product branch with a generated test.
+Separate completed, interrupted, blocked and unstarted cases. Keep logs. Never add worker code, entitlements or drivers to the public app. When the worker reveals a bug in the shipping player, fix that in its own product commit with a generated test.

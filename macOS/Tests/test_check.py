@@ -69,6 +69,18 @@ class CheckTests(unittest.TestCase):
         with mock.patch.object(check, 'ROOT', root):
             self.assertEqual(check.changed(), ['notes.rs', 'src/old.rs'])
 
+    def test_commits_on_main_count_until_they_are_pushed(self):
+        root = self.repository()
+        self.git(root, 'checkout', '-q', 'main')
+        self.git(root, 'update-ref', 'refs/remotes/origin/main', 'main')
+        (root / 'src/new.rs').write_text('trailing \n')
+        self.commit(root)
+        with mock.patch.object(check, 'ROOT', root):
+            self.assertEqual(check.changed(), ['src/new.rs'])
+            self.assertNotEqual(subprocess.run(['sh', '-c', check.WHITESPACE], cwd=root, capture_output=True).returncode, 0)
+            self.git(root, 'update-ref', 'refs/remotes/origin/main', 'main')
+            self.assertEqual(check.changed(), [])
+
     def test_whitespace_covers_untracked_and_committed_files(self):
         root = self.repository()
         code = lambda: subprocess.run(['sh', '-c', check.WHITESPACE], cwd=root, capture_output=True).returncode

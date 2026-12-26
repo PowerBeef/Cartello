@@ -5,7 +5,7 @@ description: Choose and run the right Cartello checks for a change. Use after ed
 
 Run from the checkout root.
 
-1. Run `python3 -B macOS/Tools/check.py`. It picks lanes from the files changed since `main`, runs them in parallel and prints one line per lane. Use `--list` to see the choice first.
+1. Run `python3 -B macOS/Tools/check.py`. It picks lanes from the files not yet pushed to `main`, runs them in parallel and prints one line per lane. Use `--list` to see the choice first.
 2. If a lane fails, read its log in `target/checks/`. Fix the first real error, then rerun. Never weaken a test, a baseline or a lint rule to get a pass.
 3. Read the `Not run, needed for these changes` lines. They appear for every tier and name checks that need a built app, a desktop or the network. Run them when the change reaches that behavior, or report them as not run.
 

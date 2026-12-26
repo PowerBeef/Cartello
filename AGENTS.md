@@ -16,8 +16,8 @@ Cartello is an independent Nintendo 64 emulator for Apple silicon Macs. The cano
 
 ## How changes land
 
-1. Work on a branch with one purpose and keep the pull request small enough to review in one sitting. Commit, push and open pull requests only when asked.
-2. Run `python3 -B macOS/Tools/check.py`. It chooses checks from the changed files and names any runtime check still needed.
+1. Work directly on `main`. Give each commit one purpose and keep it small enough to review in one sitting. Commit and push only when asked.
+2. Run `python3 -B macOS/Tools/check.py`. It chooses checks from the files not yet pushed and names any runtime check still needed. No hosted checks run, so do this before every push.
 3. For a change to the emulated device, renderer, audio or video code, record a before and after speed result. No core change ships without one.
 4. Before committing, review the staged paths and run `git diff --cached --check`.
 
