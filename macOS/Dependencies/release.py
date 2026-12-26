@@ -340,7 +340,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="operation", required=True)
     for action, description in {
-        "portable": "Rust formatting and portable Python tests",
+        "portable": "Rust and Swift formatting and portable Python tests",
         "build": "Check the public dependency tree, Swift, Clippy and public unit tests",
         "toolchain": "Compare the Rust pin with the stable channel without changing it",
         "audit": "Refresh RustSec and check both lockfiles",

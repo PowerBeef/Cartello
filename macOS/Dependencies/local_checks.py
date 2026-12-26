@@ -35,6 +35,7 @@ def python(*args):
 
 def portable():
     run("cargo", "fmt", "--all", "--", "--check")
+    run("xcrun", "swift-format", "lint", "--strict", "--recursive", "macOS")
     python("-m", "unittest", "discover", "-s", "macOS/Tests")
 
 
@@ -103,11 +104,14 @@ def mac_environment():
     os.environ["CARGO_TARGET_DIR"] = str(Path(os.environ["TMPDIR"]) / f"cartello-{key}-xcode")
 
 
-def build():
-    run("cargo", "build", "--locked", "--lib")
+def dependencies():
+    """Reject optional or retired crates in the public dependency tree."""
     tree = read("cargo", "tree", "--locked", "--edges", "normal,build", "--prefix", "none")
     unexpected = EXCLUDED.intersection(row.split()[0] for row in tree.splitlines() if row.strip())
     require(not unexpected, "Unexpected public dependencies " + ", ".join(sorted(unexpected)))
+
+
+def swift_types():
     shared, app, player = (sorted((ROOT / "macOS" / folder).glob("*.swift"))
                            for folder in ("Shared", "App", "Player"))
     run("xcrun", "swiftc", "-frontend", "-parse", *shared, *app, *player)
@@ -116,6 +120,12 @@ def build():
         sparkle.prepare(Path(temp))
         run(*swift, "-F", temp, *shared, *app)
     run(*swift, "-import-objc-header", "macOS/Player/Core.h", *shared, *player)
+
+
+def build():
+    run("cargo", "build", "--locked", "--lib")
+    dependencies()
+    swift_types()
     for extra in ([], ["--all-features"]):
         run("cargo", "clippy", "--locked", "--lib", "--tests", *extra, "--", "-D", "warnings")
 

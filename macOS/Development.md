@@ -4,6 +4,8 @@ Run these commands from the checkout root on an Apple silicon Mac with a graphic
 
 ## Current validation status
 
+The native worker is frozen and its validation is paused. The shipping player is active, and its synthetic checks and measurements continue. Start with `python3 -B macOS/Tools/check.py`, which chooses checks from the changed files. The rest of this section applies to the native worker.
+
 Read the [roadmap](../docs/n64/apple-silicon-core-plan.md), [M6 checkpoint](../docs/n64/native-progress.md#accuracy-checkpoint) and [evidence rules](../docs/n64/accuracy-evidence.md) before resuming. The paired synthetic suite finished at both capacities. The independent 8 MiB shader sweep and private gameplay qualification paused before completion. Keep their logs distinct from completed runs.
 
 On resumption, check the recorded source, tool and input identities. If any changed, start a new series in a fresh directory. An interrupted attempt remains in the record. Count a new run only when all required observations are present. Verify the first disagreement before optimizing. Never apply a timing offset selected by cartridge.
@@ -230,7 +232,7 @@ The worker is a development executable with an ad hoc JIT signature and a privat
 
 ## 4. Evaluate one candidate
 
-Use [compare_runs.py](Tests/compare_runs.py) for absolute measurements of this checkout only. The initial graphics check runs separately from timing. The runner writes a manifest, raw observations and summary below `target/lab/results/measure-*`. Keep power, display and thermal conditions stable and record their values alongside any result. Repetitions describe variability of the current build. They cannot support a speedup claim. See the [hardware matrix](../docs/n64/apple-silicon-core-plan.md#candidate-only-performance-targets) for qualification.
+Use [compare_runs.py](Tests/compare_runs.py) for absolute measurements of this checkout only. The initial graphics check runs separately from timing. The runner writes a manifest, raw observations and summary below `target/lab/results/measure-*`. Keep power, display and thermal conditions stable and record their values alongside any result. Repetitions describe variability of the current build. They cannot support a speedup claim on their own. A before and after claim needs alternating runs of both builds. Cartello 1.0 is the baseline for speed and saves, never for correct behavior. See the [hardware matrix](../docs/n64/apple-silicon-core-plan.md#candidate-only-performance-targets) for qualification.
 
 ### VR4300 interpreter and player tests
 
@@ -277,7 +279,7 @@ python3 -B macOS/Tools/setup.py agents
 target/lab/instruments/.venv/bin/python -B macOS/Tools/check_mcp.py
 ```
 
-Use a new trusted Codex session rooted at Cartello after setup. The [project configuration](../.codex/config.toml) defines the following tools. Run the check with a completed synthetic ares or measurement ID and a Time Profiler ID as two extra arguments to exercise analysis as well as discovery. No hosted credentials are needed for this check.
+Claude Code needs no tool server. It reads results with `python3 -B macOS/Tools/agents.py list_runs`, `compare_runs ID`, `first_divergence ID` and `summarize_hitches ID`. For Codex, open a new trusted session rooted at Cartello after setup. The [project configuration](../.codex/config.toml) defines the following tools. Run the check with a completed synthetic ares or measurement ID and a Time Profiler ID as two extra arguments to exercise analysis as well as discovery. No hosted credentials are needed for this check.
 
 | Service | Scope |
 | --- | --- |
@@ -289,4 +291,4 @@ Use a new trusted Codex session rooted at Cartello after setup. The [project con
 
 Use the existing Apple graphics skills for targeted captures, Axiom for SwiftUI and concurrency, Sosumi and Context7 for documentation, and the [local release tool](Release.md#local-checks) for build, audit and graphics checks. Keep private game data, saves, account material, traces, symbols and raw logs out of reports and CI.
 
-The four project skills are [accuracy](../.agents/skills/cartello-accuracy/SKILL.md), [profiling](../.agents/skills/cartello-profile/SKILL.md), [comparison](../.agents/skills/cartello-compare/SKILL.md) and [compatibility](../.agents/skills/cartello-compatibility/SKILL.md). The manual native workflow runs negative parser fixtures and scalar vector checks before the existing Mac build and graphics checks.
+The project skills are [checks](../.agents/skills/cartello-check/SKILL.md), [performance](../.agents/skills/cartello-perf/SKILL.md), [accuracy](../.agents/skills/cartello-accuracy/SKILL.md), [release](../.agents/skills/cartello-release/SKILL.md) and [native lab](../.agents/skills/cartello-lab/SKILL.md). Claude Code reads the same files through links in `.claude/skills`. Its [settings](../.claude/settings.json) also run a [guard](../.claude/hooks/guard.py) that refuses to stage private paths or open reserved cases, and asks before a command uses `roms/`. The guard catches mistakes. It is not a security boundary, so still review the staged paths.

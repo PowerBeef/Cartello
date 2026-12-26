@@ -54,6 +54,8 @@ After updating the icon, controller illustration or published replay table, run 
 
 ## Native core contributions
 
+The native worker is frozen. Discuss a change to it in an issue first. Contributions to the shipping player are welcome.
+
 Check the [roadmap](docs/n64/apple-silicon-core-plan.md) and [progress record](docs/n64/native-progress.md) before changing a device. The isolated worker targets ARM64 and Metal 4.1. The public SwiftUI player still uses KosmicKrisp. Keep lab entitlements, test adapters and alternate drivers outside the distributed app.
 
 Follow the [accuracy guide](docs/n64/accuracy-evidence.md). State which manual or measurement supports a prediction, reduce it to a generated test, and record the first disagreement. Run fresh paired boots only for explicitly requested comparisons. Keep source-derived game details, manual copies and test media local. A documentation or Git task does not start a gameplay suite.
@@ -68,7 +70,7 @@ Follow the [accuracy guide](docs/n64/accuracy-evidence.md). State which manual o
 | Native bridge or shared graphics code | Build the public and internal apps. Check the settings keys, driver IDs and player messages on both sides of the bridge. See [verification](macOS/README.md#verify) for separate runtime checks. |
 | Packaging | Build the public app and follow [the archive instructions](macOS/README.md#package-the-public-app). Check the extracted bundle and the recorded SHA-256. |
 
-Run `python3 -B macOS/Dependencies/release.py portable` before sharing a change. Use `build` to check the core, dependency tree, Swift and Clippy. Use `all` on an Apple silicon Mac with an active desktop to include both RustSec audits, both native variants, sandbox tests and synthetic rendering. The [local checks](macOS/Release.md#local-checks) run on demand. No hosted job runs when you open a pull request. Keep game replays and long timing runs separate.
+Run `python3 -B macOS/Tools/check.py` before sharing a change. It chooses checks from the files changed since `main`, runs independent ones in parallel and names any runtime check still needed. For a release, use `release.py` in `macOS/Dependencies`. Its `portable` command covers formatting and Python tests. Use `build` to check the core, dependency tree, Swift and Clippy. Use `all` on an Apple silicon Mac with an active desktop to include both RustSec audits, both native variants, sandbox tests and synthetic rendering. The [local checks](macOS/Release.md#local-checks) run on demand. No hosted job runs when you open a pull request. Keep game replays and long timing runs separate.
 
 ## Retired frontend resources
 
@@ -78,7 +80,7 @@ The presentation shaders are embedded in `parallel-rdp/spirv.hpp` and `parallel-
 
 ## Share a change
 
-Use [pinned ares](macOS/Development.md#game-behavior-with-ares) exclusively for game behavior. Record absolute performance of the current candidate in a separate run. Keep each pull request focused. Describe the behavior, affected platforms and checks performed. For graphics changes, distinguish frame comparisons from timing runs and include the build variant, hardware, resolution, VSync and cache state.
+Use [pinned ares](macOS/Development.md#game-behavior-with-ares) exclusively for game behavior. Measure speed in a separate run. For core, renderer, audio or video changes, include a before and after result. Keep each pull request focused. Describe the behavior, affected platforms and checks performed. For graphics changes, distinguish frame comparisons from timing runs and include the build variant, hardware, resolution, VSync and cache state.
 
 Keep local games in `roms/` or outside the checkout. Use ignored `Research.local/` for private work. Use `target/` for generated apps, ZIPs and local reports. Review `git diff --cached --stat` and `git diff --cached --check` before committing. Exclude game files, save data, credentials and personal paths from commits, issue reports and CI uploads.
 

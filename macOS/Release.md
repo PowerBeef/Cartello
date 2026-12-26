@@ -24,7 +24,7 @@ python3 -B macOS/Dependencies/release.py all
 
 | Command in place of `all` | What it checks |
 | --- | --- |
-| `portable` | Rust formatting and the Python test suite. |
+| `portable` | Rust and Swift formatting and the Python test suite. |
 | `build` | Apple silicon core, public dependency tree, Swift syntax and types, both Clippy configurations, public Rust and Swift tests. |
 | `toolchain` | Compare the Rust pin with the official stable manifest on demand. This replaces weekly version PRs. Review upgrades separately. |
 | `audit` | Both Cargo lockfiles against one fresh [RustSec database](https://github.com/RustSec/advisory-db). Requires network access. |

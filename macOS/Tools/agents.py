@@ -1,4 +1,8 @@
-"""Read-only MCP tools. Only the two local synthetic runners produce accepted IDs."""
+"""Read-only result readers. Only the two local synthetic runners produce accepted IDs.
+
+Run a reader directly, for example `agents.py list_runs` or `agents.py compare_runs measure-abcd1234`.
+The results, instruments and serena arguments start the optional MCP servers instead.
+"""
 import json
 import os
 from pathlib import Path
@@ -156,8 +160,27 @@ def serena():
                        '--enable-gui-log-window', 'false'])
 
 
+READERS = {tool.__name__: tool for tool in (list_runs, compare_runs, first_divergence, summarize_hitches)}
+
+
+def query(name, *run_ids):
+    """Print one reader's answer as JSON with the system Python."""
+    if len(run_ids) != (name != 'list_runs'):
+        raise SystemExit(f'Usage: agents.py {name}' + (' RUN_ID' if name != 'list_runs' else ''))
+    try:
+        print(json.dumps(READERS[name](*run_ids), indent=2))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SystemExit(f'{name}: {error}')
+
+
 if __name__ == '__main__':
     os.chdir(ROOT)
+    if len(sys.argv) < 2 or sys.argv[1] not in (*READERS, 'results', 'instruments', 'serena'):
+        raise SystemExit('Usage: agents.py ' + '|'.join(READERS) + ' [RUN_ID], or results|instruments|serena')
+    if sys.argv[1] in READERS:
+        sys.path.insert(0, str(ROOT / 'macOS/Tests'))
+        query(*sys.argv[1:])
+        raise SystemExit
     if sys.argv[1] == 'serena':
         serena()
     if sys.argv[1] == 'results':
@@ -165,7 +188,7 @@ if __name__ == '__main__':
     else:
         from mcp.server.fastmcp import FastMCP as MCPServer
     sys.path.insert(0, str(ROOT / 'macOS/Tests'))
-    groups = dict(results=[list_runs, compare_runs, first_divergence, summarize_hitches],
+    groups = dict(results=list(READERS.values()),
                   instruments=[analyze_time, analyze_allocations])
     server = MCPServer('Cartello ' + sys.argv[1])
     for tool in groups[sys.argv[1]]:

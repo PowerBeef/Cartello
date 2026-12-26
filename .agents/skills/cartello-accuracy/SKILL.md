@@ -1,16 +1,26 @@
 ---
 name: cartello-accuracy
-description: Check Cartello CPU, RSP, RDP and VI accuracy after emulator changes. Use for nemu64-test, hardware probes, deterministic image checks or regression triage.
+description: Check Cartello CPU, RSP, RDP, VI, AI or PI behavior against nemu64-test, published hardware measurements and pinned ares. Use after emulated hardware changes, for a behavior mismatch, or to compare a synthetic replay.
 ---
 
-Work at the checkout root. Read AGENTS.md and macOS/Development.md. Use generated fixtures and pinned test software only.
+Read docs/n64/accuracy-evidence.md before interpreting a mismatch. Cite the manual section, state the expected observable and test the smallest generated case that separates the plausible causes.
 
-Before interpreting a mismatch, use docs/n64/accuracy-evidence.md. Cite the manual section, state the expected observable and test the smallest generated case that distinguishes plausible causes. Separate published component measurements from fresh ares game comparisons.
+## Conformance
 
-1. Run `python3 -B -m unittest discover -s macOS/Tests`. For a native change, rebuild with `./macOS/build.sh test` and `./macOS/build.sh`.
-2. Build missing test tools with `python3 -B macOS/Tools/setup.py base`. Check the guest revision and SHA against macOS/Tests/nemu-base.json. Different images require separate evidence.
-3. Run `python3 -B macOS/Tests/accuracy.py base --baseline macOS/Tests/nemu-base.json`. To retain a full comparison, add --output with an unused JSON filename under target/lab. Use only the tracked guest manifest. Historical runs and files in target/lab cannot establish accuracy. Give both pass and failure counts.
-4. Run `python3 -B macOS/Tests/smoke.py` and `python3 -B macOS/Tests/qualification.py --only clipped --app target/Cartello.app`. For the native experiment run `python3 -B macOS/Tests/native_metal.py`. Only pinned ares can supply game behavior evidence.
-5. For vector changes also run `cargo test --locked --manifest-path macOS/Benchmarks/Cargo.toml --test lanes`. Preserve minimized failing seeds.
+1. Run `python3 -B macOS/Tools/check.py core`, then `./macOS/build.sh`.
+2. Build a missing guest with `python3 -B macOS/Tools/setup.py base`. This downloads pinned sources.
+3. Run `python3 -B macOS/Tests/accuracy.py base --baseline macOS/Tests/nemu-base.json`. Add the `timing`, `cycle` and `cop0hazard` groups from macOS/Development.md for CPU timing, interrupt or DMA changes. Report pass and failure counts.
+4. Run `python3 -B macOS/Tests/smoke.py` and `python3 -B macOS/Tests/qualification.py --only clipped --app target/Cartello.app` for graphics.
+5. For vector changes, the `vectors` lane of the core tier runs the scalar comparison. Keep minimized failing seeds.
 
-Stop on the first new failure, incomplete output, timeout, changed manifest or image discrepancy. Identify the first offending case and what remains unchecked. Never regenerate the baseline to clear a failure. Keep raw guest logs, cartridges and states local.
+## Replay against ares
+
+Pinned ares is the only emulator reference for behavior. Never use upstream Gopher64, an earlier Cartello, another driver or an old capture.
+
+1. Build with `./macOS/build.sh profile`. Install ares with `python3 -B macOS/Tools/setup.py ares` if it is missing.
+2. Run `python3 -B macOS/Tests/compare.py synthetic --controller --memory 4`, then `--memory 8`. Each side needs three cold boots.
+3. Find the first difference with `python3 -B macOS/Tools/agents.py first_divergence ares-ID`.
+
+Private games need an explicit request for that session. Matching samples do not prove that a scene completed.
+
+Stop on the first new failure, incomplete output, timeout, changed manifest or image difference. Name the first failing case and what remains unchecked. Never regenerate a baseline to clear a failure, and never count partial or unstable evidence as a pass. Native worker checks belong to `cartello-lab`.

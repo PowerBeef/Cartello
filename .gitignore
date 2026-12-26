@@ -19,3 +19,7 @@ target/
 /.serena/*
 !/.serena/project.yml
 /.cache/clangd/
+
+# Personal Claude Code settings and worktrees
+/.claude/settings.local.json
+/.claude/worktrees/
